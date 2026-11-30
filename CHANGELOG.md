@@ -1,15 +1,14 @@
 # Changelog
 
-## 1.0.4 - 2026-11-29
+## Unreleased
 
 ### Changed
 
-- Framelift requires macOS 27. On macOS 26 it explains the requirement and quits.
+- Framelift now requires macOS 27 or later for 1080p frame generation. Reported by @sullivanmatt in #7.
 
 ### Improved
 
-- Sharper colour edges: colour is sampled where the stream places it, not half a pixel off.
-- Smoother gradients: the picture is drawn in 10 bits per channel.
+- Align chroma samples with the stream and render in 10-bit SDR to reduce colour fringing and banding. Contributed by @sullivanmatt in #7.
 
 ## 1.0.3 - 2026-11-26
 

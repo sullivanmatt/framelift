@@ -19,15 +19,15 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.4</string>
+	<string>1.0.3</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>4</string>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>26.0</string>
+	<string>27.0</string>
 	<key>LSSupportsGameMode</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>

@@ -8,7 +8,7 @@ let chiakiDist = Context.packageDirectory + "/build/chiaki-dist"
 
 let package = Package(
     name: "Framelift",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("27.0")],
     products: [.executable(name: "Framelift", targets: ["Framelift"])],
     dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")],
     targets: [

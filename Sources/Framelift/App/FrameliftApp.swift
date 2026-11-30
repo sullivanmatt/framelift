@@ -22,13 +22,6 @@ final class FrameliftAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-enum FrameliftMain {
-    static func main() {
-        LaunchRequirements.enforce()
-        FrameliftApp.main()
-    }
-}
-
 struct FrameliftApp: App {
     @NSApplicationDelegateAdaptor(FrameliftAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel.shared

@@ -13,7 +13,7 @@ on:
       - ".github/RELEASE_NOTES.md"
       - ".editorconfig"
   pull_request:
-    branches: [main]
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: macos-26  # same runner as the release build (release.yml)
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -56,7 +56,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build/chiaki-dist
-          key: chiaki-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_chiaki.sh', 'scripts/patches/**') }}
+          key: chiaki-xcode27-${{ runner.arch }}-${{ hashFiles('scripts/build_chiaki.sh', 'scripts/patches/**') }}
 
       - name: Build libchiaki
         if: steps.chiaki-cache.outputs.cache-hit != 'true'
@@ -74,7 +74,7 @@ jobs:
   lint:
     # Advisory: shows swift-format warnings for the Swift files a pull request changes, without failing.
     if: github.event_name == 'pull_request'
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
