@@ -39,6 +39,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     /// Apple ML interpolation (VTFrameProcessor low-latency frame interpolation). Until its model
     /// is ready, real frames are shown on display cadence.
     private var llfi: AppleLLFIInterpolator?
+    private var mlUpscaler: AppleMLUpscaler?
     private var blender: FrameBlender?
     private var gateReason = "starting"
     private let cutDetector: SceneCutDetector?
@@ -55,6 +56,8 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     private struct Record {
         var frame: DecodedFrame
         var mids: [CVPixelBuffer] = []
+        var upscaledReal: CVPixelBuffer?
+        var upscaledMid: CVPixelBuffer?
         var cut: Bool?
     }
     private var records: [UInt64: Record] = [:]
@@ -92,6 +95,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         self.view = view
         self.thread = view.renderThread
         self.settings = settings
+        mlUpscaler = settings.upscaler == .appleML ? AppleMLUpscaler() : nil
         self.internet = internet
         self.telemetry = telemetry
         self.renderTelemetry = renderTelemetry
@@ -122,6 +126,9 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             self.settings = new
             self.view.sharpness = Float(new.sharpness)
             self.view.upscaler = new.upscaler
+            if old.upscaler != new.upscaler {
+                self.mlUpscaler = new.upscaler == .appleML ? AppleMLUpscaler() : nil
+            }
             if old.width != new.width || old.height != new.height || old.streamFPS != new.streamFPS || old.codec != new.codec {
                 self.rebuildBackends()
             }
@@ -299,6 +306,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         if let interp, let prev {
             startPair(id: id, previous: prev.pixelBuffer, current: frame.pixelBuffer, interpolator: interp)
         }
+        requestUpscale(frame.pixelBuffer, id: id, generated: false)
         latchHeld()
         prune()
     }
@@ -340,7 +348,9 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                 } else if let e = r.error {
                     Diagnostics.shared.event("render: \(interpolator.backendName) failed seq \(seq): \(e)")
                 }
-                guard r.frames.count == 1, self.settings.protectSubtitles, let blender = self.blender else {
+                let automatic = self.settings.protectSubtitles
+                let manual = self.settings.hudRegions.compactMap(\.box)
+                guard r.frames.count == 1, automatic || !manual.isEmpty, let blender = self.blender else {
                     self.midArrived(id: id, buffers: r.frames)
                     return
                 }
@@ -351,20 +361,34 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                         self.midArrived(id: id, buffers: [out ?? mid])
                     }
                 }
+                let time = CACurrentMediaTime()
                 blender.keepSubtitles(previous: previous, current: current, generated: mid,
-                    regions: self.subtitles.regions(for: current, at: CACurrentMediaTime()),
-                    hudRegions: self.hud.regions(previous: previous, current: current, at: CACurrentMediaTime()), completion: completion)
+                    regions: automatic ? self.subtitles.regions(for: current, at: time) : [],
+                    hudRegions: manual + (automatic ? self.hud.regions(previous: previous, current: current, at: time) : []),
+                    protectCrosshair: automatic, completion: completion)
             }
         }
     }
 
     private func midArrived(id: UInt64, buffers: [CVPixelBuffer]) {
-        guard var rec = records[id], !buffers.isEmpty, rec.mids.isEmpty else { return }
+        guard var rec = records[id], rec.cut != true, rec.mids.isEmpty else { return }
         rec.mids = buffers
         records[id] = rec
-        if rec.cut == true { return }
-        pacer.midFinished(id: id, ok: true)
+        pacer.midFinished(id: id, ok: !buffers.isEmpty)
+        if let midpoint = buffers.first { requestUpscale(midpoint, id: id, generated: true) }
         if !resolveIfWaiting(id) { latchHeld() }
+    }
+
+    private func requestUpscale(_ frame: CVPixelBuffer, id: UInt64, generated: Bool) {
+        guard let mlUpscaler, view.benefitsFrom720pUpscale else { return }
+        mlUpscaler.submit(frame) { [weak self, weak mlUpscaler] buffer in
+            guard let buffer else { return }
+            self?.perform {
+                guard let self, let mlUpscaler, self.mlUpscaler === mlUpscaler else { return }
+                if generated { self.records[id]?.upscaledMid = buffer }
+                else { self.records[id]?.upscaledReal = buffer }
+            }
+        }
     }
 
     @discardableResult
@@ -444,14 +468,14 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             if early {
                 Diagnostics.shared.setBackend(Source.repeatReal.rawValue, discontinuity: rec.frame.discontinuity, sequence: rec.frame.sequence)
             }
-            present(rec.frame.pixelBuffer, generated: false, first: false, frame: rec.frame, drawable: drawable, target: target, refresh: refresh)
+            present(rec.frame.pixelBuffer, upscaled: rec.upscaledReal, generated: false, first: false, frame: rec.frame, drawable: drawable, target: target, refresh: refresh)
         case let .generated(id, index):
             guard let rec = records[id], !rec.mids.isEmpty else { break }
             let mid = rec.mids[min(index, rec.mids.count - 1)]
             if index == 0 {
                 Diagnostics.shared.setBackend(Source.appleML.rawValue, sequence: rec.frame.sequence)
             }
-            present(mid, generated: true, first: index == 0, frame: rec.frame, drawable: drawable, target: target, refresh: refresh)
+            present(mid, upscaled: rec.upscaledMid, generated: true, first: index == 0, frame: rec.frame, drawable: drawable, target: target, refresh: refresh)
         case let .waitForMid(id, _, deadline):
             let timer = thread.schedule(atHostTime: deadline) { [weak self] in self?.waitExpired(id: id) }
             wait = Wait(id: id, target: target, refresh: refresh, deadline: deadline, drawable: drawable, timer: timer)
@@ -475,14 +499,14 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
     /// `first`: the pair's first generated frame (its glass time is the frames.csv mid column).
     private func present(
-        _ buffer: CVPixelBuffer, generated: Bool, first: Bool, frame: DecodedFrame,
+        _ buffer: CVPixelBuffer, upscaled: CVPixelBuffer? = nil, generated: Bool, first: Bool, frame: DecodedFrame,
         drawable: CAMetalDrawable?, target: Double, refresh: Double
     ) {
         let stats = self.stats
         let arrival = HostClock.seconds(frame.arrivalHostTime)
         let seq = frame.sequence
         let sp = Diagnostics.signposter.beginInterval("present", id: Diagnostics.signposter.makeSignpostID())
-        let ok = view.render(buffer, tags: frame.colourTags, drawable: drawable, targetTime: target, refresh: refresh) { [weak self] presented in
+        let ok = view.render(buffer, upscaled: upscaled, tags: frame.colourTags, drawable: drawable, targetTime: target, refresh: refresh) { [weak self] presented in
             Diagnostics.signposter.endInterval("present", sp)
             if presented > 0, !generated || first {
                 Diagnostics.shared.mark(generated ? .midPresented : .realPresented, sequence: seq, at: HostClock.ticks(seconds: presented))

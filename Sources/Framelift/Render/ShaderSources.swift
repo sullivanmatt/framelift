@@ -81,7 +81,7 @@ enum InlineShaderSources {
                 float4 g;
                 float4 b;
                 float4 range;    // Y' = y * x + y, C' = c * z + w (y, c: unorm samples)
-                float4 params;   // x: sharpening strength (sharp pass); yz: chroma sample offset (uv), from its siting
+                float4 params;   // x: sharpening; yz: chroma offset (uv); w: source pixels per output pixel
             };
 
             static inline float3 present_yuv_to_rgb(float luma, float2 chroma, constant PresentColour &k)
@@ -107,6 +107,53 @@ enum InlineShaderSources {
             {
                 constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
                 return float4(present_yuv_to_rgb(lumaTexture.sample(s, in.uv).r, chromaTexture.sample(s, in.uv + colour.params.yz).rg, colour), 1.0);
+            }
+
+            // Lanczos-2 weighting and paired taps adapted from Veyra f5c56a5 (GPL-3.0-only),
+            // shaders/Lanczos2AA.hlsli and shaders/PresentBlit.hlsl.
+            static inline float4 present_lanczos_weights(float4 x)
+            {
+                const float4 u = x * x;
+                const float4 edge = 1 - u * 0.25;
+                const float4 poly = ((((-0.00009722712 * u + 0.002066204) * u - 0.02167649) * u
+                                     + 0.14157045) * u - 0.55597864) * u + 0.99999049;
+                return select(float4(0), (1 - u) * edge * edge * poly, u < 4);
+            }
+
+            // Pair taps within each lobe so the hardware's bilinear sampler evaluates both at once.
+            static inline void present_minify_axis(float p, float scale, thread float4 &position, thread float4 &weight)
+            {
+                const float first = floor(p - scale) + 1.0;
+                const float count = ceil(p + scale) - first;
+                const float4 start = float4(first - 2.0, first, first + 2.0, first + count);
+                const float4 a = present_lanczos_weights((start - p) / scale) * float4(1, 1, count >= 3, 1);
+                const float4 b = present_lanczos_weights((start + 1.0 - p) / scale) * float4(1, count >= 2, count >= 4, 1);
+                weight = a + b;
+                position = start + b / select(float4(1), weight, abs(weight) > 0.00001);
+                weight /= dot(weight, float4(1));
+            }
+
+            fragment float4 present_downscale_fragment(PresentVertexOut in [[stage_in]],
+                                                       texture2d<float> lumaTexture [[texture(0)]],
+                                                       texture2d<float> chromaTexture [[texture(1)]],
+                                                       constant PresentColour &colour [[buffer(0)]])
+            {
+                constexpr sampler sampler2D(coord::normalized, address::clamp_to_edge, filter::linear);
+                const float2 size = float2(lumaTexture.get_width(), lumaTexture.get_height());
+                const float2 p = in.uv * size - 0.5;
+                const float scale = clamp(colour.params.w, 1.0, 2.0);
+                float4 x, y, wx, wy;
+                present_minify_axis(p.x, scale, x, wx);
+                present_minify_axis(p.y, scale, y, wy);
+                float luma = 0;
+                for (uint j = 0; j < 4; ++j) {
+                    for (uint i = 0; i < 4; ++i) {
+                        const float2 uv = (float2(x[i], y[j]) + 0.5) / size;
+                        luma += wx[i] * wy[j] * lumaTexture.sample(sampler2D, uv).r;
+                    }
+                }
+                const float2 chroma = chromaTexture.sample(sampler2D, in.uv + colour.params.yz).rg;
+                return float4(present_yuv_to_rgb(luma, chroma, colour), 1.0);
             }
 
             // Catmull-Rom weights for the taps at -1, 0, +1, +2 around fraction f (sum 1). Polynomial, since a

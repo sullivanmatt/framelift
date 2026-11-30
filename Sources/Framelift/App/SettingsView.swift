@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var hasSessionLogs = false
     @State private var confirmDeleteLogs = false
     @State private var deleteError: String?
+    @State private var showFrameCheck = false
 
     var body: some View {
         TabView {
@@ -31,7 +32,13 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshConnectionProfile()
         }
-        .onChange(of: model.coordinator.phase) { refreshLogAvailability() }
+        .onChange(of: model.coordinator.phase) {
+            refreshLogAvailability()
+            if model.coordinator.isActive { showFrameCheck = false }
+        }
+        .sheet(isPresented: $showFrameCheck) {
+            FrameGenerationCheckView(regions: $model.settings.hudRegions, automatic: model.settings.protectSubtitles)
+        }
         .confirmationDialog("Delete Framelift logs?", isPresented: $confirmDeleteLogs, titleVisibility: .visible) {
             Button("Delete Logs", role: .destructive) {
                 guard !model.coordinator.isActive else { return }
@@ -89,12 +96,22 @@ struct SettingsView: View {
                 Toggle("Fullscreen", isOn: $model.settings.fullscreen)
             }
             Section("Clarity") {
-                Toggle("Protect subtitles and HUD", isOn: $model.settings.protectSubtitles)
+                Toggle("Automatically protect subtitles and HUD", isOn: $model.settings.protectSubtitles)
+                LabeledContent("Manual HUD regions", value: "\(model.settings.hudRegions.count)")
+                Button("Frame Generation Check…") { showFrameCheck = true }
+                    .disabled(model.coordinator.isActive)
+                    .help("Check a recording or the built-in clip and draw protected HUD regions.")
             }
             Section("Upscaling") {
                 Picker("Upscaler", selection: $model.settings.upscaler) {
                     Text("Sharp").tag(Upscaler.sharp)
                     Text("Apple MetalFX").tag(Upscaler.metalFX)
+                    if AppleMLUpscaler.isSupported || model.settings.upscaler == .appleML {
+                        Text("Apple ML (720p)").tag(Upscaler.appleML)
+                    }
+                }
+                if model.settings.upscaler == .appleML {
+                    Text("Scales eligible 720p frames to 1080p. Sharp is used when scaling can’t finish in time.").settingsHelp()
                 }
                 LabeledContent("Sharpness") {
                     HStack {

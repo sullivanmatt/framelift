@@ -17,9 +17,10 @@ final class FrameBlender: @unchecked Sendable {
     }
 
     func keepSubtitles(previous: CVPixelBuffer, current: CVPixelBuffer, generated: CVPixelBuffer,
-                       regions: [SIMD4<Float>], hudRegions: [SIMD4<Float>] = [], completion: @escaping (CVPixelBuffer?) -> Void) {
+                       regions: [SIMD4<Float>], hudRegions: [SIMD4<Float>] = [],
+                       protectCrosshair: Bool = true, completion: @escaping (CVPixelBuffer?) -> Void) {
         let text = Array(regions.prefix(5))
-        let glyphs = CrosshairDetector.regions(previous: previous, current: current)
+        let glyphs = protectCrosshair ? CrosshairDetector.regions(previous: previous, current: current) : []
         let protected = text + glyphs + Array(hudRegions.prefix(4))
         guard !protected.isEmpty else { completion(generated); return }
         guard let g = ctx.yuvTextures(generated) else { completion(nil); return }

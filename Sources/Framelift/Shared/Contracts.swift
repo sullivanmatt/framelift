@@ -57,8 +57,23 @@ enum Upscaler: String, Codable, CaseIterable, Identifiable, Sendable {
     case sharp
     /// Apple's MetalFX spatial scaler.
     case metalFX
+    case appleML
 
     var id: String { rawValue }
+}
+
+struct HUDRegion: Codable, Equatable, Sendable {
+    static let limit = 4
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    var box: SIMD4<Float>? {
+        guard x >= 0, y >= 0, width >= 0.01, height >= 0.01,
+              x + width <= 1, y + height <= 1 else { return nil }
+        return SIMD4(Float(x), Float(y), Float(x + width), Float(y + height))
+    }
 }
 
 struct StreamSettings: Codable, Equatable, Sendable {
@@ -79,6 +94,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     /// Sampled at stream start.
     var keepLLFIWarm: Bool = true
     var protectSubtitles: Bool = true
+    var hudRegions: [HUDRegion] = []
     var audioOffsetMs: Double = 0
     /// Copy pixels that don't move between the real frames (subtitles, HUD) into the generated frame.
     var keepStaticOverlays: Bool = false
@@ -90,7 +106,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case width, height, streamFPS, bitrateKbps, codec, targetDisplayID, fullscreen, sceneCutFallback
         case showOverlay, keepLLFIWarm, keepStaticOverlays, blendFallback, sharpness, upscaler
-        case protectSubtitles, audioOffsetMs
+        case protectSubtitles, hudRegions, audioOffsetMs
     }
 }
 
@@ -110,6 +126,9 @@ extension StreamSettings {
         showOverlay = try c.decodeIfPresent(Bool.self, forKey: .showOverlay) ?? showOverlay
         keepLLFIWarm = try c.decodeIfPresent(Bool.self, forKey: .keepLLFIWarm) ?? keepLLFIWarm
         protectSubtitles = try c.decodeIfPresent(Bool.self, forKey: .protectSubtitles) ?? protectSubtitles
+        if let regions = try? c.decode([HUDRegion].self, forKey: .hudRegions) {
+            hudRegions = Array(regions.lazy.filter { $0.box != nil }.prefix(HUDRegion.limit))
+        }
         audioOffsetMs = try c.decodeIfPresent(Double.self, forKey: .audioOffsetMs) ?? audioOffsetMs
         keepStaticOverlays = try c.decodeIfPresent(Bool.self, forKey: .keepStaticOverlays) ?? keepStaticOverlays
         blendFallback = try c.decodeIfPresent(Bool.self, forKey: .blendFallback) ?? blendFallback
