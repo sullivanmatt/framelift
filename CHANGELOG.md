@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Framelift now requires macOS 27 or later for 1080p frame generation. Reported by @sullivanmatt in #7.
+
+### Improved
+
+- Align chroma samples with the stream and render in 10-bit SDR to reduce colour fringing and banding. Contributed by @sullivanmatt in #7.
+
 ## 1.0.3 - 2026-11-26
 
 ### Added

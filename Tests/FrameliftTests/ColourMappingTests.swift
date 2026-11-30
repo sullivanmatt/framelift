@@ -60,6 +60,31 @@ struct ColourMappingTests {
         #expect(MemoryLayout<PresentColourConstants>.stride == 80)  // 5 x float4 in Present.metal
     }
 
+    /// Chroma is sampled where the stream sites it; untagged H.264/HEVC is left-sited.
+    @Test func chromaOffsetFollowsSiting() {
+        #expect(ColourMapping.decide(ps5SDR, mode: .automatic).chromaOffset == SIMD2(0.5, 0))
+        var tags = ps5SDR
+        let expected: [(CFString, SIMD2<Double>)] = [
+            (kCVImageBufferChromaLocation_Left, SIMD2(0.5, 0)), (kCVImageBufferChromaLocation_Center, SIMD2(0, 0)),
+            (kCVImageBufferChromaLocation_TopLeft, SIMD2(0.5, 0.5)), (kCVImageBufferChromaLocation_Top, SIMD2(0, 0.5)),
+            (kCVImageBufferChromaLocation_BottomLeft, SIMD2(0.5, -0.5)), (kCVImageBufferChromaLocation_Bottom, SIMD2(0, -0.5)),
+            (kCVImageBufferChromaLocation_DV420, SIMD2(0.5, 0)),
+        ]
+        for (location, offset) in expected {
+            tags.chromaLocation = location as String
+            #expect(ColourMapping.decide(tags, mode: .automatic).chromaOffset == offset, "\(location)")
+        }
+    }
+
+    @Test func chromaLocationIsReadFromTheFrame() throws {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &buffer)
+        let frame = try #require(buffer)
+        #expect(ColourTags.read(frame).chromaLocation == nil)
+        CVBufferSetAttachment(frame, kCVImageBufferChromaLocationTopFieldKey, kCVImageBufferChromaLocation_Center, .shouldPropagate)
+        #expect(ColourTags.read(frame).chromaLocation == kCVImageBufferChromaLocation_Center as String)
+    }
+
     @Test func storedModeDefaultsToAutomatic() {
         let suite = testDefaultsSuite()
         let defaults = UserDefaults(suiteName: suite)!

@@ -206,7 +206,7 @@ final class MetalPresenterView: NSView {
     override func makeBackingLayer() -> CALayer {
         let l = CAMetalLayer()
         l.device = context?.device ?? MTLCreateSystemDefaultDevice()
-        l.pixelFormat = .bgra8Unorm
+        l.pixelFormat = PresentEncoder.outputFormat
         l.framebufferOnly = true
         l.maximumDrawableCount = Self.drawableCount
         l.presentsWithTransaction = false
@@ -384,7 +384,7 @@ final class MetalPresenterView: NSView {
         updateColour(tags, mode: mode)
         // Drop drawables from before the colour-space change, including any supplied by the display link.
         guard appliedRevision == requestedLayerRevision else { return false }
-        let format: MTLPixelFormat = .bgra8Unorm
+        let format = PresentEncoder.outputFormat
         let asked = CACurrentMediaTime()
         let next = given ?? metalLayer.nextDrawable()
         let waited = CACurrentMediaTime() - asked

@@ -15,7 +15,7 @@ struct PresentColour {
     float4 g;
     float4 b;
     float4 range;    // Y' = y * x + y, C' = c * z + w (y, c: unorm samples)
-    float4 params;   // x: sharpening strength (sharp pass)
+    float4 params;   // x: sharpening strength (sharp pass); yz: chroma sample offset (uv), from its siting
 };
 
 static inline float3 present_yuv_to_rgb(float luma, float2 chroma, constant PresentColour &k)
@@ -40,7 +40,7 @@ fragment float4 present_fragment(PresentVertexOut in [[stage_in]],
                                  constant PresentColour &colour [[buffer(0)]])
 {
     constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
-    return float4(present_yuv_to_rgb(lumaTexture.sample(s, in.uv).r, chromaTexture.sample(s, in.uv).rg, colour), 1.0);
+    return float4(present_yuv_to_rgb(lumaTexture.sample(s, in.uv).r, chromaTexture.sample(s, in.uv + colour.params.yz).rg, colour), 1.0);
 }
 
 // Catmull-Rom weights for the taps at -1, 0, +1, +2 around fraction f (sum 1). Polynomial, since a
@@ -61,7 +61,7 @@ static inline float4 present_bspline_weights(float f)
 }
 
 // Upscaler: Catmull-Rom luma held to the nearest 2x2 texels, plus an unsharp mask against a B-spline
-// blur held to the 4x4 range. Chroma is bilinear.
+// blur held to the 4x4 range. Chroma is bilinear, at its sited position.
 fragment float4 present_sharp_fragment(PresentVertexOut in [[stage_in]],
                                        texture2d<float> lumaTexture [[texture(0)]],
                                        texture2d<float> chromaTexture [[texture(1)]],
@@ -102,7 +102,7 @@ fragment float4 present_sharp_fragment(PresentVertexOut in [[stage_in]],
     const float amp = sqrt(saturate(min(mn4, 1.0 - mx4) / max(mx4, 1e-4)));
     const float luma = clamp(held + colour.params.x * amp * (held - blur), mn4, mx4);
 
-    return float4(present_yuv_to_rgb(luma, chromaTexture.sample(s, in.uv).rg, colour), 1.0);
+    return float4(present_yuv_to_rgb(luma, chromaTexture.sample(s, in.uv + colour.params.yz).rg, colour), 1.0);
 }
 
 // MetalFX path: the scaler's RGB output, drawn 1:1 into the letterboxed viewport.

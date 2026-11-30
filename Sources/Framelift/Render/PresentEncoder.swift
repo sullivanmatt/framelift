@@ -10,6 +10,10 @@ enum UpscaleMethod: String, Sendable {
 }
 
 final class PresentEncoder: @unchecked Sendable {
+    /// Drawable and MetalFX format. 10 bits keep the fractions that YCbCr->RGB, upscaling and
+    /// sharpening produce, which 8 bits round into visible steps in gradients; same 32 bits a pixel.
+    static let outputFormat: MTLPixelFormat = .bgr10a2Unorm
+
     /// Strength of the sharp pass's adaptive sharpening (0 = plain Catmull-Rom).
     var sharpness: Float = Float(StreamSettingsLimits.defaultSharpness)
     var upscaler: Upscaler = .sharp
@@ -42,7 +46,7 @@ final class PresentEncoder: @unchecked Sendable {
 
     init(context: RenderContext) throws {
         ctx = context
-        _ = try pipelines(for: .bgra8Unorm)
+        _ = try pipelines(for: Self.outputFormat)
     }
 
     private func pipelines(for format: MTLPixelFormat) throws -> Pipelines {
@@ -130,13 +134,15 @@ final class PresentEncoder: @unchecked Sendable {
         let isUpscale = fit.w > fw || fit.h > fh
         var k = PixelFormats.is8Bit420(frame) ? constants.eight : constants.ten
         k.params.x = sharpness
+        k.params.y = Float(colour.chromaOffset.x / Double(fw))
+        k.params.z = Float(colour.chromaOffset.y / Double(fh))
 
         var scaled: MTLTexture?
         if isUpscale, upscaler == .metalFX,
             let s = spatialScaler(
                 ScalerKey(
                     inWidth: fw, inHeight: fh, outWidth: fit.w, outHeight: fit.h,
-                    format: .bgra8Unorm)),
+                    format: Self.outputFormat)),
             let rgb = try? pipelines(for: s.input.pixelFormat)
         {
             let rp = MTLRenderPassDescriptor()

@@ -33,6 +33,8 @@ struct ColourTags: Equatable, Sendable {
     var primaries: String?
     var transfer: String?
     var fullRange: Bool
+    /// kCVImageBufferChromaLocation_* of the 4:2:0 chroma samples.
+    var chromaLocation: String? = nil
 
     static let untagged = ColourTags(matrix: nil, primaries: nil, transfer: nil, fullRange: false)
 
@@ -46,11 +48,12 @@ struct ColourTags: Equatable, Sendable {
             primaries: tag(kCVImageBufferColorPrimariesKey),
             transfer: tag(kCVImageBufferTransferFunctionKey),
             fullRange: format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-                || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange)
+                || format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+            chromaLocation: tag(kCVImageBufferChromaLocationTopFieldKey))
     }
 
     var summary: String {
-        "matrix=\(matrix ?? "none") primaries=\(primaries ?? "none") transfer=\(transfer ?? "none") range=\(fullRange ? "full" : "video")"
+        "matrix=\(matrix ?? "none") primaries=\(primaries ?? "none") transfer=\(transfer ?? "none") range=\(fullRange ? "full" : "video") chroma=\(chromaLocation ?? "none")"
     }
 }
 
@@ -118,7 +121,8 @@ struct LayerColourSpace: Equatable, Sendable {
 
 /// Shader constants of the YCbCr->RGB step (matches PresentColour in Present.metal: 5 x float4).
 /// rgb = (r|g|b).xyz . (Y', Cb', Cr') with Y' = sampleY * range.x + range.y, C' = sampleC * range.z + range.w
-/// (samples are the unorm texture values); params.x = sharpening strength (sharp pass only).
+/// (samples are the unorm texture values); params.x = sharpening strength (sharp pass only),
+/// params.yz = chroma sample offset in normalised texture coordinates.
 struct PresentColourConstants: Equatable {
     var r: SIMD4<Float>
     var g: SIMD4<Float>
@@ -134,8 +138,24 @@ struct ColourMapping: Equatable, Sendable {
     var layer: LayerColourSpace
     /// Matrix tag absent or unrecognised (BT.709 assumed).
     var matrixAssumed = false
+    /// Where to sample the chroma plane relative to the luma position, in luma pixels (+x right,
+    /// +y down). Sampling both planes at one coordinate assumes chroma centred between luma pixels.
+    var chromaOffset = ColourMapping.leftSitedChroma
+
+    /// H.264/HEVC default siting (chroma_sample_loc_type 0): co-sited with the left luma column of
+    /// each pair, centred vertically.
+    static let leftSitedChroma = SIMD2<Double>(0.5, 0)
 
     static let standard = ColourMapping(matrix: .bt709, fullRange: false, layer: .sRGB)
+
+    private static let chromaOffsets: [String: SIMD2<Double>] = [
+        kCVImageBufferChromaLocation_Left as String: leftSitedChroma,
+        kCVImageBufferChromaLocation_Center as String: SIMD2(0, 0),
+        kCVImageBufferChromaLocation_TopLeft as String: SIMD2(0.5, 0.5),
+        kCVImageBufferChromaLocation_Top as String: SIMD2(0, 0.5),
+        kCVImageBufferChromaLocation_BottomLeft as String: SIMD2(0.5, -0.5),
+        kCVImageBufferChromaLocation_Bottom as String: SIMD2(0, -0.5),
+    ]
 
     private static let matrices: [String: YCbCrMatrix] = [
         kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String: .bt601,
@@ -168,6 +188,8 @@ struct ColourMapping: Equatable, Sendable {
             case .legacy709: .camera709
             }
         m.layer = LayerColourSpace(primaries: primaries, curve: curve)
+        // Absent (the bitstream's default) or unknown, e.g. DV 4:2:0: left.
+        m.chromaOffset = tags.chromaLocation.flatMap { Self.chromaOffsets[$0] } ?? Self.leftSitedChroma
         return m
     }
 
@@ -192,6 +214,6 @@ struct ColourMapping: Equatable, Sendable {
     }
 
     var summary: String {
-        "\(matrix.rawValue)\(matrixAssumed ? " (assumed)" : ""), \(fullRange ? "full" : "video") range, layer \(layer.summary)"
+        "\(matrix.rawValue)\(matrixAssumed ? " (assumed)" : ""), \(fullRange ? "full" : "video") range, layer \(layer.summary), chroma offset \(chromaOffset.x),\(chromaOffset.y) px"
     }
 }
