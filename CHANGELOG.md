@@ -1,14 +1,27 @@
 # Changelog
 
-## Unreleased
+## 1.0.4 - 2026-12-01
 
 ### Changed
 
-- Framelift now requires macOS 27 or later for 1080p frame generation. Reported by @sullivanmatt in #7.
+- Framelift requires macOS 27 or later. [Version 1.0.3](https://github.com/talha90a1/framelift/releases/tag/v1.0.3) is available for macOS 26.
+
+### Added
+
+- Check 1080p frame generation with a built-in clip or a recording in **Settings › Picture › Frame Generation Check**.
+- Draw manual HUD protection regions and compare raw and protected generated frames.
+- Optional Apple ML upscaling from 720p to 1080p on supported Macs.
 
 ### Improved
 
-- Align chroma samples with the stream and render in 10-bit SDR to reduce colour fringing and banding. Contributed by @sullivanmatt in #7.
+- Align chroma samples with the stream and render in 10-bit SDR to reduce colour fringing and banding.
+- Reduce shimmer when playing in a smaller window with Lanczos downscaling.
+
+### Fixed
+
+- Show a real frame promptly when frame interpolation fails.
+
+Thanks to @sullivanmatt for investigating the macOS 26 interpolation failure and contributing the colour fixes in [#7](https://github.com/talha90a1/framelift/pull/7).
 
 ## 1.0.3 - 2026-11-26
 

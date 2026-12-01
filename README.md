@@ -27,7 +27,7 @@
 
 ## Install
 
-You need an Apple Silicon Mac (M1 or newer) running macOS 27 or later, and a game controller.
+**Requires macOS 27 or later.** You also need an Apple Silicon Mac (M1 or newer) and a game controller.
 
 1. Download `Framelift-<version>-macOS-arm64.zip` from [Releases](../../releases/latest), unzip it and move **Framelift.app** to Applications.
 2. Open Framelift. If macOS blocks the first launch, approve it under **System Settings › Privacy & Security › Open Anyway**.
