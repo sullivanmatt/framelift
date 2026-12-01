@@ -84,14 +84,17 @@ struct FrameGenerationCheckTests {
         }
     }
 
-    @Test(.enabled(if: AppleMLUpscaler.isSupported)) func videoToolboxUpscalesRecorded720pFrame() async throws {
-        let env = ProcessInfo.processInfo.environment
-        let source: CVPixelBuffer
-        if let clip = env["FRAMELIFT_CHECK_720P"] {
-            source = try #require(OfflineFrameGenHarness.decode(clip: clip, from: 30, count: 1, w: 1280, h: 720).first)
-        } else {
-            source = try makeFrame(width: 1280, height: 720) { x, y in x + y < 800 ? 60 : 180 }
-        }
+    @Test func mlUpscalingRejectsFramesOutsideIts720pInputSize() throws {
+        let source = try makeFrame(width: 64, height: 64) { _, _ in 100 }
+        #expect(!AppleMLUpscaler().submit(source) { _ in Issue.record("Rejected input must not invoke the callback") })
+    }
+
+    // Hosted macOS can advertise the scale but lack the paravirtual scaler needed to process frames.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["FRAMELIFT_CHECK_720P"] != nil, "Requires a recorded 720p clip on a physical Mac"))
+    func videoToolboxUpscalesRecorded720pFrame() async throws {
+        let clip = try #require(ProcessInfo.processInfo.environment["FRAMELIFT_CHECK_720P"])
+        try #require(AppleMLUpscaler.isSupported)
+        let source = try #require(OfflineFrameGenHarness.decode(clip: clip, from: 30, count: 1, w: 1280, h: 720).first)
         let upscaler = AppleMLUpscaler()
         let output: VideoBuffer = await withCheckedContinuation { continuation in
             if !upscaler.submit(source, completion: { continuation.resume(returning: VideoBuffer(value: $0)) }) {
@@ -102,7 +105,7 @@ struct FrameGenerationCheckTests {
         #expect(CVPixelBufferGetWidth(scaled) == 1920 && CVPixelBufferGetHeight(scaled) == 1080)
         #expect(CVPixelBufferGetIOSurface(scaled) != nil)
 
-        if let clip = env["FRAMELIFT_CHECK_720P"], AppleLLFIInterpolator.isSupported {
+        if AppleLLFIInterpolator.isSupported {
             try await checkUpscalingAlongsideInterpolation(clip: clip, upscaler: upscaler)
         }
     }
