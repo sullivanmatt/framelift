@@ -66,6 +66,13 @@ final class VideoDecoder {
         if wantKeyframe { onNeedKeyframe() }
     }
 
+    /// Completes a finite offline replay before its caller reads the decoded frames.
+    func drain() {
+        decodeLock.withLock {
+            if let session { VTDecompressionSessionWaitForAsynchronousFrames(session) }
+        }
+    }
+
     // MARK: Decode path
 
     /// Returns true when the caller should invoke onNeedKeyframe (outside the lock).

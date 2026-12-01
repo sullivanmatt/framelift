@@ -182,6 +182,25 @@ private func simulatePacer(
 }
 
 struct FramePacerTests {
+    @Test func failedMidpointReleasesPendingPresentation() throws {
+        let pacer = FramePacer()
+        pacer.generatesFrames = true
+        pacer.frameArrived(id: 1, decodedTime: 1, generated: 1)
+        let period = 1.0 / 60
+        let target = try #require((0..<8).map { 1 + Double($0) * period }.first { target in
+            if case .waitForMid(id: 1, index: 0, deadline: _) = pacer.tick(target: target, refresh: period, deadline: target) {
+                return true
+            }
+            return false
+        })
+        pacer.midFinished(id: 1, ok: false)
+        guard case .real(id: 1, early: true) = pacer.resolveWait(id: 1, target: target) else {
+            Issue.record("Failed interpolation must release the real frame immediately")
+            return
+        }
+        #expect(pacer.entries.isEmpty)
+    }
+
     @Test func resetsInterpolationBudgetOnlyWhenRequested() {
         let pacer = FramePacer()
         let startup = pacer.budget

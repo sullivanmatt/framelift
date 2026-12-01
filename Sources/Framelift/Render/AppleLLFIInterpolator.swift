@@ -13,7 +13,7 @@ struct InterpolationResult: @unchecked Sendable {
     var error: String?
 }
 
-/// VTFrameProcessor + VTLowLatencyFrameInterpolation (macOS 26+). One request in flight at a
+/// VTFrameProcessor + VTLowLatencyFrameInterpolation. One request in flight at a
 /// time; a request while busy fails immediately (the pacer shows the real frame instead).
 final class AppleLLFIInterpolator: @unchecked Sendable {
     var backendName: String { "Apple ML interpolation" }

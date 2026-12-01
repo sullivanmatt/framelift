@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="macOS 26 or later" src="https://img.shields.io/badge/macOS-26%2B-1b1b20?style=flat-square">
+  <img alt="macOS 27 or later" src="https://img.shields.io/badge/macOS-27%2B-1b1b20?style=flat-square">
   <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-M1%20or%20newer-1b1b20?style=flat-square">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-1b1b20?style=flat-square"></a>
   <a href="../../releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/talha90a1/framelift/total?style=flat-square&label=downloads&color=3fb950"></a>
@@ -27,7 +27,7 @@
 
 ## Install
 
-You need an Apple Silicon Mac (M1 or newer), macOS 26 or later, and a game controller. Use macOS 27 for 1080p frame generation.
+**Requires macOS 27 or later.** You also need an Apple Silicon Mac (M1 or newer) and a game controller.
 
 1. Download `Framelift-<version>-macOS-arm64.zip` from [Releases](../../releases/latest), unzip it and move **Framelift.app** to Applications.
 2. Open Framelift. If macOS blocks the first launch, approve it under **System Settings › Privacy & Security › Open Anyway**.

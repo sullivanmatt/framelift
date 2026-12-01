@@ -57,7 +57,7 @@ Commit the `.metal` change and the regenerated `ShaderSources.swift` together. D
 
 ## CI and releases
 
-Pull requests to `main` build and run Swift tests on an Apple Silicon runner. Swift formatting is advisory. Docs-only pushes to `main` skip the build.
+Open contribution pull requests against `dev`. Pull requests to `dev` and `main` build and run Swift tests on an Apple Silicon runner. Swift formatting is advisory. Docs-only pushes to `main` skip the build.
 
 To release, set the app version in `Resources/Info.plist`, date the matching section in `CHANGELOG.md`, and tag a commit on `main` as `vMAJOR.MINOR.PATCH`. GitHub Actions builds and tests the app, publishes its ZIP and corresponding source, and attests both downloads. Manual runs keep the build as an Actions artifact.
 

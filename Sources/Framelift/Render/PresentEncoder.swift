@@ -6,10 +6,14 @@ import MetalFX
 
 /// The method one present actually used.
 enum UpscaleMethod: String, Sendable {
-    case bilinear, sharp, metalFX
+    case bilinear, lanczos, sharp, metalFX, appleML
 }
 
 final class PresentEncoder: @unchecked Sendable {
+    /// Drawable and MetalFX format. 10 bits keep the fractions that YCbCr->RGB, upscaling and
+    /// sharpening produce, which 8 bits round into visible steps in gradients; same 32 bits a pixel.
+    static let outputFormat: MTLPixelFormat = .bgr10a2Unorm
+
     /// Strength of the sharp pass's adaptive sharpening (0 = plain Catmull-Rom).
     var sharpness: Float = Float(StreamSettingsLimits.defaultSharpness)
     var upscaler: Upscaler = .sharp
@@ -20,7 +24,7 @@ final class PresentEncoder: @unchecked Sendable {
     private var constants = PresentEncoder.makeConstants(.standard)
 
     private struct Pipelines {
-        var bilinear, sharp, copy, hud: MTLRenderPipelineState
+        var bilinear, lanczos, sharp, copy, hud: MTLRenderPipelineState
     }
     /// Render pipelines cached by target pixel format.
     private var pipelines: [MTLPixelFormat: Pipelines] = [:]
@@ -42,7 +46,7 @@ final class PresentEncoder: @unchecked Sendable {
 
     init(context: RenderContext) throws {
         ctx = context
-        _ = try pipelines(for: .bgra8Unorm)
+        _ = try pipelines(for: Self.outputFormat)
     }
 
     private func pipelines(for format: MTLPixelFormat) throws -> Pipelines {
@@ -66,7 +70,8 @@ final class PresentEncoder: @unchecked Sendable {
             return try ctx.device.makeRenderPipelineState(descriptor: d)
         }
         let p = Pipelines(
-            bilinear: try pipeline("present_fragment"), sharp: try pipeline("present_sharp_fragment"),
+            bilinear: try pipeline("present_fragment"), lanczos: try pipeline("present_downscale_fragment"),
+            sharp: try pipeline("present_sharp_fragment"),
             copy: try pipeline("copy_fragment"), hud: try pipeline("hud_fragment", blend: true))
         pipelines[format] = p
         return p
@@ -127,16 +132,21 @@ final class PresentEncoder: @unchecked Sendable {
         let dw = target.width, dh = target.height
         let fw = CVPixelBufferGetWidth(frame), fh = CVPixelBufferGetHeight(frame)
         let fit = Self.fitRect(frame: fw, fh, target: dw, dh)
+        guard fit.w > 0, fit.h > 0 else { return nil }
         let isUpscale = fit.w > fw || fit.h > fh
+        let reduction = max(Float(fw) / Float(fit.w), Float(fh) / Float(fit.h))
         var k = PixelFormats.is8Bit420(frame) ? constants.eight : constants.ten
         k.params.x = sharpness
+        k.params.y = Float(colour.chromaOffset.x / Double(fw))
+        k.params.z = Float(colour.chromaOffset.y / Double(fh))
+        k.params.w = reduction
 
         var scaled: MTLTexture?
         if isUpscale, upscaler == .metalFX,
             let s = spatialScaler(
                 ScalerKey(
                     inWidth: fw, inHeight: fh, outWidth: fit.w, outHeight: fit.h,
-                    format: .bgra8Unorm)),
+                    format: Self.outputFormat)),
             let rgb = try? pipelines(for: s.input.pixelFormat)
         {
             let rp = MTLRenderPassDescriptor()
@@ -158,7 +168,7 @@ final class PresentEncoder: @unchecked Sendable {
         if scaled != nil {
             method = .metalFX
         } else {
-            method = isUpscale ? .sharp : .bilinear
+            method = isUpscale ? .sharp : (reduction > 1 ? .lanczos : .bilinear)
         }
 
         let rp = MTLRenderPassDescriptor()
@@ -173,7 +183,7 @@ final class PresentEncoder: @unchecked Sendable {
             enc.setRenderPipelineState(p.copy)
             enc.setFragmentTexture(scaled, index: 0)
         } else {
-            enc.setRenderPipelineState(method == .sharp ? p.sharp : p.bilinear)
+            enc.setRenderPipelineState(method == .sharp ? p.sharp : (method == .lanczos ? p.lanczos : p.bilinear))
             enc.setFragmentTexture(yTex, index: 0)
             enc.setFragmentTexture(cTex, index: 1)
             enc.setFragmentBytes(&k, length: MemoryLayout<PresentColourConstants>.stride, index: 0)

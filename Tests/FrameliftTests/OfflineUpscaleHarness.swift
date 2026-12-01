@@ -38,7 +38,7 @@ import Testing
             d.usage = [.renderTarget, .shaderRead]
             d.storageMode = .shared
             let target = try #require(ctx.device.makeTexture(descriptor: d))
-            for upscaler in Upscaler.allCases {
+            for upscaler in [Upscaler.sharp, .metalFX] {
                 encoder.upscaler = upscaler
                 var method = UpscaleMethod.bilinear
                 func present() throws -> Double {

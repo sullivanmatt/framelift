@@ -110,6 +110,7 @@ final class MetalPresenterView: NSView {
     var upscaler: Upscaler = .sharp
     /// Method the last present used (render thread).
     private(set) var lastUpscaleMethod: UpscaleMethod = .bilinear
+    private var lastUpscaleLog: Double = 0
     /// Colour handling (any thread; applied on the next present). Follows the app setting stored
     /// under `ColourMode.defaultsKey` live.
     var colourMode: ColourMode {
@@ -138,11 +139,17 @@ final class MetalPresenterView: NSView {
     private var lastSlowDrawableLog: Double = 0
     private let stateLock = NSLock()
     private var _display: DisplayInfo?
+    private var _drawableSize = CGSize.zero
     private var _screenRefresh: Double = 1.0 / 60
     private var lastTarget: Double = 0
     private var measuredRefresh: Double = 0
 
     var display: DisplayInfo? { stateLock.withLock { _display } }
+    var benefitsFrom720pUpscale: Bool { stateLock.withLock { Self.fitsAbove720p(_drawableSize) } }
+
+    private static func fitsAbove720p(_ size: CGSize) -> Bool {
+        size.width > CGFloat(AppleMLUpscaler.inputWidth) && size.height > CGFloat(AppleMLUpscaler.inputHeight)
+    }
     /// Window visibility for the event log (any thread): occlusion, app active, Space, key.
     var visibilitySummary: String { stateLock.withLock { _visibility } }
     /// The screen's refresh as last read; a change (e.g. Variable <-> fixed) rebuilds the display link.
@@ -206,7 +213,7 @@ final class MetalPresenterView: NSView {
     override func makeBackingLayer() -> CALayer {
         let l = CAMetalLayer()
         l.device = context?.device ?? MTLCreateSystemDefaultDevice()
-        l.pixelFormat = .bgra8Unorm
+        l.pixelFormat = PresentEncoder.outputFormat
         l.framebufferOnly = true
         l.maximumDrawableCount = Self.drawableCount
         l.presentsWithTransaction = false
@@ -230,6 +237,7 @@ final class MetalPresenterView: NSView {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         metalLayer.contentsScale = scale
         let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
+        stateLock.withLock { _drawableSize = size }
         if metalLayer.drawableSize != size { metalLayer.drawableSize = size }
     }
 
@@ -376,7 +384,7 @@ final class MetalPresenterView: NSView {
     /// `onPresented` gets the actual on-glass host time (0 when the drawable was dropped).
     @discardableResult
     func render(
-        _ frame: CVPixelBuffer, tags: ColourTags, drawable given: CAMetalDrawable?, targetTime: Double, refresh: Double,
+        _ frame: CVPixelBuffer, upscaled: CVPixelBuffer? = nil, tags: ColourTags, drawable given: CAMetalDrawable?, targetTime: Double, refresh: Double,
         onPresented: ((Double) -> Void)? = nil
     ) -> Bool {
         guard let ctx = context, let presentEncoder, let metalLayer else { return false }
@@ -384,7 +392,7 @@ final class MetalPresenterView: NSView {
         updateColour(tags, mode: mode)
         // Drop drawables from before the colour-space change, including any supplied by the display link.
         guard appliedRevision == requestedLayerRevision else { return false }
-        let format: MTLPixelFormat = .bgra8Unorm
+        let format = PresentEncoder.outputFormat
         let asked = CACurrentMediaTime()
         let next = given ?? metalLayer.nextDrawable()
         let waited = CACurrentMediaTime() - asked
@@ -397,19 +405,26 @@ final class MetalPresenterView: NSView {
                     next == nil ? ", none" : ""))
         }
         guard let drawable = next, drawable.texture.pixelFormat == format, let cb = ctx.queue.makeCommandBuffer() else { return false }
+        let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
+        let enhanced = upscaler == .appleML && Self.fitsAbove720p(size) ? upscaled : nil
+        let input = enhanced ?? frame
         cb.label = "framelift.present"
         presentEncoder.sharpness = sharpness
         presentEncoder.upscaler = upscaler
         guard
-            let (method, keep) = presentEncoder.encode(
-                frame, into: drawable.texture, commandBuffer: cb,
+            let (encodedMethod, keep) = presentEncoder.encode(
+                input, into: drawable.texture, commandBuffer: cb,
                 hud: hudVisible ? hud?.texture : nil)
         else { return false }
+        let method = enhanced == nil ? encodedMethod : UpscaleMethod.appleML
         if method != lastUpscaleMethod {
             lastUpscaleMethod = method
-            Diagnostics.shared.event(
-                "render: present \(CVPixelBufferGetWidth(frame))x\(CVPixelBufferGetHeight(frame)) -> \(drawable.texture.width)x\(drawable.texture.height) via \(method.rawValue)"
-            )
+            if upscaler != .appleML || asked - lastUpscaleLog >= 1 {
+                lastUpscaleLog = asked
+                Diagnostics.shared.event(
+                    "render: present \(CVPixelBufferGetWidth(frame))x\(CVPixelBufferGetHeight(frame)) -> \(drawable.texture.width)x\(drawable.texture.height) via \(method.rawValue)"
+                )
+            }
         }
         if let onPresented {
             drawable.addPresentedHandler { d in onPresented(d.presentedTime) }
@@ -421,7 +436,7 @@ final class MetalPresenterView: NSView {
         }
         cb.addCompletedHandler { cb in
             GPUTiming.shared.addPresent(cb)
-            withExtendedLifetime((keep, frame)) {}
+            withExtendedLifetime((keep, input)) {}
         }
         cb.commit()
         return true
