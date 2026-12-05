@@ -58,9 +58,15 @@ let package = Package(
                 .linkedFramework("CoreHaptics"),
             ]
         ),
+        .target(
+            name: "MotionBenchmarkSupport",
+            path: "Tests/MotionBenchmarkSupport",
+            publicHeadersPath: "include",
+            cxxSettings: [.headerSearchPath("vendor"), .unsafeFlags(["-O3"])]
+        ),
         .testTarget(
             name: "FrameliftTests",
-            dependencies: ["Framelift"],
+            dependencies: ["Framelift", "MotionBenchmarkSupport"],
             path: "Tests/FrameliftTests"
         ),
     ],

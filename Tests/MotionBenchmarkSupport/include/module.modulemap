@@ -1,0 +1,4 @@
+module MotionBenchmarkSupport {
+    header "MotionBenchmark.h"
+    export *
+}

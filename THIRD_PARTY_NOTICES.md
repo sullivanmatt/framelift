@@ -9,7 +9,7 @@ Framelift first shipped its ports and modifications on November 23, 2026. Releas
 | Component | Upstream | License | What we use |
 | --- | --- | --- | --- |
 | Veyra | https://github.com/Likely7/Veyra-NRVideo | GPL-3.0-only ([license](licenses/GPL-3.0-Veyra.txt)); chiaki patches retain AGPL-3.0-only with the OpenSSL exception | C++ Remote Play core, trigger filter, scene-cut shader, Lanczos downscaling ([f5c56a5](https://github.com/Likely7/Veyra-NRVideo/commit/f5c56a5)), video metadata, and PSN notification, cancellation and socket-ownership fixes adapted from `20e5f218`. |
-| PushFPS | https://github.com/DosukaSOL/PushFPS | GPL-3.0-or-later. Copyright (C) 2026 DosukaSOL and the PushFPS contributors. | Controller queue, reconnect waits, receive-buffer sizing, controller selection, button remapping, and frame-pacing ideas. PushFPS is a modified version of Veyra. |
+| PushFPS | https://github.com/DosukaSOL/PushFPS | GPL-3.0-or-later. Copyright (C) 2026 DosukaSOL and the PushFPS contributors. | Controller queue, reconnect waits, receive-buffer sizing, controller selection, button remapping, and frame-pacing ideas. Test-only CPU motion estimation, reference interpolation and a Metal adaptation of the portable shader use `a11d8803`; they are not linked into the app. PushFPS is a modified version of Veyra. |
 | P5M | https://github.com/beecrepaldi-afk/P5M | AGPL-3.0. The chiaki-ng patches use AGPL-3.0-only with the OpenSSL exception. | Takion transport patches and DualSense output layouts, report sequencing, and haptics pump constants. |
 
 ## Controller pairing models
