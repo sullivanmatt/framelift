@@ -47,7 +47,8 @@ private struct PacerRun {
 private func simulatePacer(
     fps: Double, hz: Double = 60, seconds: Double, generated: Int = 1, tickEvery: Int = 1,
     interpMs: (Double) -> Double, stallAt: Double? = nil, lagStepAt: Double? = nil,
-    tvLag: Bool = false, onTimePresents: Int = 0, seed: UInt64 = 7
+    tvLag: Bool = false, onTimePresents: Int = 0, seed: UInt64 = 7,
+    gridPhase: Double = 0.0037, sourceInterval: ((Double) -> Double)? = nil
 ) -> PacerRun {
     var rng = seed
     func uniform() -> Double { rng = rng &* 6364136223846793005 &+ 1442695040888963407; return Double(rng >> 11) / Double(1 << 53) }
@@ -61,13 +62,13 @@ private func simulatePacer(
         let decoded = arrival + 0.0025
         let interp = max(0.003, (interpMs(t) + gauss()) / 1000)
         frames.append(Frame(id: UInt64(frames.count + 1), arrival: arrival, decoded: decoded, midDone: decoded + interp))
-        t += 1 / fps
+        t += sourceInterval?(t) ?? (1 / fps)
     }
 
     let pacer = FramePacer()
     pacer.nominalInterval = 1 / fps.rounded()
     pacer.reset()
-    let r = 1 / hz * Double(tickEvery), lead = pacer.commitLead, grid0 = 0.0037
+    let r = 1 / hz * Double(tickEvery), lead = pacer.commitLead, grid0 = gridPhase
     var run = PacerRun()
     var next = 0
     var pending: [Frame] = []
@@ -182,17 +183,37 @@ private func simulatePacer(
 }
 
 struct FramePacerTests {
+    @Test(arguments: [60.0, 120, 144, 180])
+    func followsDisplayAcrossPhaseBoundaries(hz: Double) {
+        for phase in [0.01, 0.24, 0.49, 0.74, 0.99] {
+            let run = simulatePacer(fps: 30, hz: hz, seconds: 21, interpMs: { _ in 10 }, gridPhase: phase / hz)
+            #expect(run.counters.droppedReal == 0, "\(hz) Hz phase \(phase): real drops")
+            #expect(abs(run.slope) < 0.3, "\(hz) Hz phase \(phase): latency grows \(run.slope) ms/s")
+            let lower = Int((hz / 60).rounded(.down)), upper = Int((hz / 60).rounded(.up))
+            #expect(run.holds.filter { $0 < lower || $0 > upper }.count <= 4, "\(hz) Hz: \(run.holdCounts)")
+        }
+    }
+    @Test func sourceHitchesDoNotLeavePersistentLatency() {
+        let run = simulatePacer(
+            fps: 30, hz: 120, seconds: 41, interpMs: { _ in 10 },
+            sourceInterval: { t in
+                t >= 10 && t < 10.02 ? 0.05 : 1 / 30
+            })
+        #expect(run.mean(25, 40) <= run.mean(3, 9) + 2)
+        #expect(run.counters.droppedReal == 0)
+    }
     @Test func failedMidpointReleasesPendingPresentation() throws {
         let pacer = FramePacer()
         pacer.generatesFrames = true
         pacer.frameArrived(id: 1, decodedTime: 1, generated: 1)
         let period = 1.0 / 60
-        let target = try #require((0..<8).map { 1 + Double($0) * period }.first { target in
-            if case .waitForMid(id: 1, index: 0, deadline: _) = pacer.tick(target: target, refresh: period, deadline: target) {
-                return true
-            }
-            return false
-        })
+        let target = try #require(
+            (0..<8).map { 1 + Double($0) * period }.first { target in
+                if case .waitForMid(id: 1, index: 0, deadline: _) = pacer.tick(target: target, refresh: period, deadline: target) {
+                    return true
+                }
+                return false
+            })
         pacer.midFinished(id: 1, ok: false)
         guard case .real(id: 1, early: true) = pacer.resolveWait(id: 1, target: target) else {
             Issue.record("Failed interpolation must release the real frame immediately")

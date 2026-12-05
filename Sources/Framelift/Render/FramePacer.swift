@@ -76,6 +76,7 @@ final class FramePacer {
     private var lastNewContentSlot: Double?
     private var readySamples = PercentileWindow(capacity: 90)
     private var lastMidSlot: (slot: Double, anchor: Double)?
+    private var cadenceRemainder: Double = 0
     /// Hold of the latest scheduled pair's images, in refreshes (1 until a pair is scheduled).
     private(set) var holdSteps = 1
 
@@ -124,6 +125,7 @@ final class FramePacer {
         outlierSide = 0
         lastNewContentSlot = nil
         lastMidSlot = nil
+        cadenceRemainder = 0
         interval = nominalInterval
         earlyStreak = 0
         lastLaterAnchor = nil
@@ -403,11 +405,20 @@ final class FramePacer {
             // step corrects it once the stream has caught up.
             let slot = firstFeasible(grace: eps)
             lastMidSlot = (slot, e.anchor)
+            cadenceRemainder = 0
             earlyStreak = 0
             outcomes.removeAll()
             return slot
         }
-        let expected = last.slot + max(1, ((e.anchor - last.anchor) / r).rounded()) * r
+        // Carry fractional refreshes: 30 fps on 144 Hz needs 4/5-slot pairs,
+        // rather than rounding every 4.8-slot interval up and accumulating delay.
+        let ratio = interval / r
+        let fractionalCadence = abs(ratio - ratio.rounded()) > 0.08
+        if !fractionalCadence { cadenceRemainder = 0 }
+        let distance = (e.anchor - last.anchor) / r + cadenceRemainder
+        let steps = max(1, distance.rounded())
+        cadenceRemainder = fractionalCadence ? distance - steps : 0
+        let expected = last.slot + steps * r
         let slack = expected - natural  // >= 0: the cadence slot meets the budget
         // An earlier step needs slack against p99 + 1 ms, not just the p95 budget.
         let tail = max(0, readySamples.percentile(0.99) + 0.001 - budget)
