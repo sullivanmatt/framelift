@@ -37,6 +37,7 @@ typedef enum VREventType {
     VR_EVENT_CONNECTION_PROGRESS = 7,
     VR_EVENT_HAPTIC_INTENSITY = 8, // code = 0 off, 1 strong, 2 medium, 3 weak
     VR_EVENT_TRIGGER_INTENSITY = 9,
+    VR_EVENT_MICROPHONE_RESULT = 10, // a = requested enable, b = request ID
 } VREventType;
 
 // Called on core worker threads (never the main thread). Video can run concurrently with audio/events.
@@ -108,6 +109,9 @@ int32_t vr_psn_list_devices(const char *access_token, VRPSNDevice *devices, int3
 void vr_session_stop(VRSession *session);
 int32_t vr_session_request_idr(VRSession *session);
 int32_t vr_session_set_controller(VRSession *session, const VRControllerState *state);
+enum { VR_MICROPHONE_SAMPLES = 960 }; // 480 frames of interleaved stereo at 48 kHz
+void vr_session_set_microphone(VRSession *session, bool enabled, int32_t request_id);
+void vr_session_submit_microphone(VRSession *session, const int16_t *samples, size_t count);
 int32_t vr_session_set_login_pin(VRSession *session, const char *pin);
 VRStats vr_session_stats(VRSession *session);
 

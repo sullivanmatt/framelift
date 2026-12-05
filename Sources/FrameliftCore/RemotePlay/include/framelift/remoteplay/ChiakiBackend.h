@@ -76,6 +76,8 @@ public:
     BackendResult requestIdr();
     BackendResult submitController(const ControllerState&);
     BackendResult submitLoginPin(std::string_view);
+    BackendResult setMicrophone(bool enabled);
+    void submitMicrophone(int16_t* samples) noexcept;
     NativeSnapshot snapshot() const;
     ControllerFeedback takeFeedback();
 private:

@@ -34,6 +34,8 @@
 	<string>While you sign in to PlayStation, Framelift reads the address of your browser's current tab to finish signing in automatically. Nothing else is read.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Framelift uses Bluetooth to find and pair your DualSense controller.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Framelift sends your microphone to PS5 voice chat when you turn it on during Remote Play.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

@@ -9,6 +9,7 @@
 #error Chiaki patch 0111 (Takion v20) is required: rebuild the dist with scripts/build_chiaki.sh
 #endif
 #include <chiaki/opusdecoder.h>
+#include <chiaki/opusencoder.h>
 #include <chiaki/controller.h>
 #include <chiaki/videoreceiver.h>
 #include <chiaki/orientation.h>
@@ -97,6 +98,8 @@ struct ChiakiBackend::Impl {
     std::thread::id owner;
     ChiakiSession session{};
     ChiakiOpusDecoder opus{};
+    ChiakiOpusEncoder microphone{};
+    bool microphoneInitialized=false,microphoneConnected=false,microphoneEnabled=false;
     ChiakiLog log{};
     VideoProfile profile;
     std::string host;
@@ -321,6 +324,7 @@ BackendResult ChiakiBackend::stop(){
         if(stopCode!=CHIAKI_ERR_SUCCESS)s.apiError=static_cast<int>(stopCode);
     }
     if(s.opusInitialized){chiaki_opus_decoder_fini(&s.opus);s.opusInitialized=false;}
+    if(s.microphoneInitialized)chiaki_opus_encoder_fini(&s.microphone);
     if(s.initialized){chiaki_session_fini(&s.session);s.initialized=false;}
     wipe(&s.session,sizeof(s.session));
     p_.reset();return result(stopResult,"stop_join_fini");
@@ -343,6 +347,35 @@ BackendResult ChiakiBackend::submitLoginPin(std::string_view pin){
     if(!p_||!p_->onOwner()||!p_->started)return {false,-1104,"pin_without_session"};
     if(pin.empty()||pin.size()>8||!std::all_of(pin.begin(),pin.end(),[](char c){return c>='0'&&c<='9';}))return {false,-1105,"invalid_login_pin"};
     return p_->record(chiaki_session_set_login_pin(&p_->session,reinterpret_cast<const std::uint8_t*>(pin.data()),pin.size()),"chiaki_session_set_login_pin");
+}
+BackendResult ChiakiBackend::setMicrophone(bool enabled){
+    if(!p_||!p_->onOwner()||!p_->connected)return {false,CHIAKI_ERR_DISCONNECTED,"microphone_without_session"};
+    auto& s=*p_;
+    if(!enabled)s.microphoneEnabled=false;
+    if(!enabled&&!s.microphoneConnected)return s.record(CHIAKI_ERR_SUCCESS,"microphone_muted");
+    if(enabled&&!s.microphoneConnected){
+        if(!s.microphoneInitialized){
+            chiaki_opus_encoder_init(&s.microphone,&s.log);
+            s.microphoneInitialized=true;
+        }
+        if(!s.microphone.opus_encoder){
+            ChiakiAudioHeader header{};
+            chiaki_audio_header_set(&header,2,16,48000,480);
+            chiaki_opus_encoder_header(&header,&s.microphone,&s.session);
+            if(!s.microphone.opus_encoder)return s.record(CHIAKI_ERR_UNKNOWN,"microphone_encoder");
+        }
+        const auto code=chiaki_session_connect_microphone(&s.session);
+        if(code!=CHIAKI_ERR_SUCCESS)return s.record(code,"chiaki_session_connect_microphone");
+        s.microphoneConnected=true;
+    }
+    // The upstream parameter is called muted, but true sends the unmute command.
+    const auto code=chiaki_session_toggle_microphone(&s.session,enabled);
+    s.microphoneEnabled=enabled&&code==CHIAKI_ERR_SUCCESS;
+    return s.record(code,"chiaki_session_toggle_microphone");
+}
+void ChiakiBackend::submitMicrophone(int16_t* samples) noexcept {
+    if(p_&&p_->onOwner()&&p_->connected&&p_->microphoneEnabled)
+        chiaki_opus_encoder_frame(samples,&p_->microphone);
 }
 BackendResult ChiakiBackend::submitController(const ControllerState& state){
     if(!p_||!p_->onOwner()||!p_->started)return {false,-1106,"controller_without_session"};

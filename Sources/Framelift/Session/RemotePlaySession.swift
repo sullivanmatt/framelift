@@ -158,6 +158,14 @@ final class RemotePlaySession: ControllerSink {
         withHandle { _ = vr_session_request_idr($0) }
     }
 
+    func setMicrophone(enabled: Bool, requestID: Int32) {
+        withHandle { vr_session_set_microphone($0, enabled, requestID) }
+    }
+
+    func sendMicrophone(_ samples: UnsafeBufferPointer<Int16>) {
+        withHandle { vr_session_submit_microphone($0, samples.baseAddress, samples.count) }
+    }
+
     func send(_ state: ControllerSnapshot) {
         var c = VRControllerState()
         c.buttons = state.buttons.rawValue
@@ -255,6 +263,8 @@ final class RemotePlaySession: ControllerSink {
             event = .connected
         case VR_EVENT_LOGIN_PIN_REQUEST:
             event = .loginPinRequired
+        case VR_EVENT_MICROPHONE_RESULT:
+            event = .microphoneResult(enabled: a != 0, requestID: b, code: code)
         case VR_EVENT_QUIT:
             event = .quit(reason: code, message: SessionMessages.quitMessage(reason: code, internet: session.internet != nil))
         case VR_EVENT_FAILED:

@@ -22,6 +22,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -172,6 +173,11 @@ struct VRSession {
     bool hasPin = false;
     std::array<char, 9> pin{};
     bool idrRequested = false;
+    using MicrophoneBlock = std::array<int16_t, VR_MICROPHONE_SAMPLES>;
+    std::array<MicrophoneBlock, 4> microphoneBlocks{};
+    size_t microphoneCount = 0;
+    bool microphoneWanted = false;
+    std::optional<std::pair<bool, int32_t>> microphoneRequest;
 
     // Telemetry published by the owner thread.
     std::mutex statsMutex;
@@ -292,10 +298,13 @@ void VRSession::run() noexcept {
         double ownerLoopGapMax = 0;
         std::vector<ControllerState> controllerBatch;
         controllerBatch.reserve(ControllerQueue::kMaxPending + 1);
+        decltype(microphoneBlocks) microphoneBatch{};
 
         for (;;) {
             bool stop = false, idr = false, havePin = false;
             std::array<char, 9> pinCopy{};
+            size_t micCount = 0;
+            std::optional<std::pair<bool, int32_t>> micRequest;
             controllerBatch.clear();
             {
                 std::unique_lock lock(mutex);
@@ -313,6 +322,9 @@ void VRSession::run() noexcept {
                 // Every waiting state, oldest first: a press and a release that both arrived since
                 // the last read each reach chiaki (which records each change in its button history).
                 controllers.drain(monotonic100ns(), controllerBatch);
+                micRequest = std::exchange(microphoneRequest, std::nullopt);
+                micCount = std::exchange(microphoneCount, 0);
+                std::copy_n(microphoneBlocks.begin(), micCount, microphoneBatch.begin());
             }
             if (stop) break;
             if (videoWorker.failed()) { emitEvent(VR_EVENT_FAILED, kErrInternal); break; }
@@ -327,6 +339,13 @@ void VRSession::run() noexcept {
             wipe(pinCopy.data(), pinCopy.size());
             if (live)
                 for (const auto& state : controllerBatch) (void)backend.submitController(state);
+            if (micRequest) {
+                const auto [enable, requestID] = *micRequest;
+                const auto mic = backend.setMicrophone(enable);
+                emitEvent(VR_EVENT_MICROPHONE_RESULT, mic.ok ? 0 : mic.code, enable, requestID);
+            }
+            if (live)
+                for (size_t i = 0; i < micCount; ++i) backend.submitMicrophone(microphoneBatch[i].data());
             // Only arm the (rate-limited) console IDR request; do not gate the ingress, the decoder
             // already drops non-IDR units until a clean IDR.
             if (idr) inbox.requestIdr(generation);
@@ -633,6 +652,35 @@ int32_t vr_session_set_login_pin(VRSession* session, const char* pin) {
     }
     session->cv.notify_one();
     return 0;
+}
+
+void vr_session_set_microphone(VRSession* session, bool enabled, int32_t request_id) {
+    if (!session) return;
+    {
+        std::lock_guard lock(session->mutex);
+        if (session->stopRequested) return;
+        session->microphoneWanted = enabled;
+        session->microphoneCount = 0;
+        session->microphoneRequest = std::pair{enabled, request_id};
+        session->woken = true;
+    }
+    session->cv.notify_one();
+}
+
+void vr_session_submit_microphone(VRSession* session, const int16_t* samples, size_t count) {
+    if (!session || !samples || count != VR_MICROPHONE_SAMPLES) return;
+    {
+        std::lock_guard lock(session->mutex);
+        if (!session->microphoneWanted || session->stopRequested) return;
+        auto& q = session->microphoneBlocks;
+        if (session->microphoneCount == q.size()) {
+            std::move(q.begin() + 1, q.end(), q.begin());
+            --session->microphoneCount;
+        }
+        std::copy_n(samples, count, q[session->microphoneCount++].begin());
+        session->woken = true;
+    }
+    session->cv.notify_one();
 }
 
 VRStats vr_session_stats(VRSession* session) {

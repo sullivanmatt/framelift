@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Wires one stream: session -> decoder -> presentation, audio, controller I/O, window, sleep prevention, retry.
 import AppKit
+import AVFoundation
 import Combine
 import CoreAudio
 
@@ -62,6 +63,10 @@ final class StreamCoordinator: ObservableObject {
     private var latencyProbe: LatencyProbe?
     private var source: RemotePlaySession?
     private var audio: AudioOutput?
+    @Published private(set) var microphoneRequested = false
+    private var microphone: SessionMicrophone?
+    private var microphoneTask: Task<Void, Never>?
+    private var microphoneRequestID: Int32 = 0
     private var activity: NSObjectProtocol?
     /// Bumped per session instance so late events from a replaced or stopped session are ignored.
     private var generation = 0
@@ -295,6 +300,14 @@ final class StreamCoordinator: ObservableObject {
                 guard let self, generation == self.generation, let session = self.source else { return }
                 if let pin, !pin.isEmpty { session.submitLoginPin(pin) } else { self.stop() }
             }
+        case .microphoneResult(let enabled, let requestID, let code):
+            guard requestID == microphoneRequestID, microphoneRequested, enabled else { return }
+            if code == 0 {
+                engine?.showNotice("PS5 microphone on", seconds: 3)
+            } else {
+                stopMicrophone()
+                engine?.showNotice("Couldn’t turn on the PS5 microphone", seconds: 5)
+            }
         case .quit(let reason, let message):
             let recentlyEnded =
                 lastStreamEnd.map {
@@ -362,6 +375,7 @@ final class StreamCoordinator: ObservableObject {
         self.generation += 1  // silence the dying session
         window?.dismissLoginPrompt()
         let waiting = self.generation
+        stopMicrophone()
         let old = source
         source = nil
         input.sink = nil
@@ -392,6 +406,7 @@ final class StreamCoordinator: ObservableObject {
             return
         }
         phase = .stopping
+        stopMicrophone()
         generation += 1
         lastStreamEnd = HostClock.now()
         retryResetWork?.cancel()
@@ -533,6 +548,7 @@ final class StreamCoordinator: ObservableObject {
         case .connectionProgress(let stage): "connection progress \(stage)"
         case .connected: "connected"
         case .loginPinRequired: "login PIN required"
+        case .microphoneResult(_, _, let code): "microphone command result \(code)"
         case .quit(let reason, let message): "quit reason=\(reason) \(message)"
         case .failed(let code, let message): "failed code=\(code) \(message)"
         }
@@ -595,6 +611,57 @@ final class StreamCoordinator: ObservableObject {
 
 extension StreamCoordinator: StreamWindowDelegate {
     func streamWindowRequestedLeave() { stop() }
+
+    func toggleMicrophone() {
+        if microphoneRequested {
+            stopMicrophone()
+            engine?.showNotice("PS5 microphone off", seconds: 3)
+            return
+        }
+        guard phase == .streaming, let source else { return }
+        microphoneRequested = true
+        microphoneRequestID &+= 1
+        let requestID = microphoneRequestID
+        microphoneTask = Task { [weak self, weak source] in
+            let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+            guard let self, let source, !Task.isCancelled, self.source === source,
+                  self.microphoneRequestID == requestID else { return }
+            self.microphoneTask = nil
+            guard allowed else {
+                self.stopMicrophone()
+                self.engine?.showNotice("Allow microphone access in System Settings › Privacy & Security", seconds: 7)
+                return
+            }
+            let capture = SessionMicrophone()
+            do {
+                try capture.start(send: { [weak source] in source?.sendMicrophone($0) }) { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.microphoneRequestID == requestID else { return }
+                        self.stopMicrophone()
+                        self.engine?.showNotice("Microphone changed. Turn it on again to resume voice chat.", seconds: 6)
+                    }
+                }
+                self.microphone = capture
+                source.setMicrophone(enabled: true, requestID: requestID)
+            } catch {
+                self.stopMicrophone()
+                self.engine?.showNotice("Couldn’t open the Mac’s microphone", seconds: 5)
+            }
+        }
+    }
+
+    private func stopMicrophone() {
+        guard microphoneRequested else { return }
+        microphoneRequested = false
+        microphoneRequestID &+= 1
+        microphoneTask?.cancel()
+        microphoneTask = nil
+        if let microphone {
+            source?.setMicrophone(enabled: false, requestID: microphoneRequestID)
+            microphone.stop()
+            self.microphone = nil
+        }
+    }
 
     func streamWindowToggledOverlay(_ visible: Bool) {
         settings.showOverlay = visible

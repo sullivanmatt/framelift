@@ -48,6 +48,7 @@ enum SessionEvent {
     case connectionProgress(Int32)
     case connected
     case loginPinRequired
+    case microphoneResult(enabled: Bool, requestID: Int32, code: Int32)
     case quit(reason: Int32, message: String)
     case failed(code: Int32, message: String)
 }

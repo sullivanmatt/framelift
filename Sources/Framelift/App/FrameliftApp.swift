@@ -53,6 +53,10 @@ struct FrameliftApp: App {
                 Button("Save Screenshot") { model.coordinator.saveScreenshot() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.coordinator.phase != .streaming)
+                Button(model.coordinator.microphoneRequested ? "Turn Off PS5 Microphone" : "Turn On PS5 Microphone") {
+                    model.coordinator.toggleMicrophone()
+                }
+                .disabled(model.coordinator.phase != .streaming)
                 Divider()
                 Button("Leave Stream") { model.coordinator.stop() }
                     .keyboardShortcut("q", modifiers: [.command, .shift])
