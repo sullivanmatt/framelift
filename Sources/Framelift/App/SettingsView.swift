@@ -171,6 +171,7 @@ struct SettingsView: View {
                 Picker("Touchpad", selection: $touchpad) {
                     ForEach(TouchpadMode.allCases) { Text($0.title).tag($0) }
                 }
+                ControllerMappingView()
             }
             Section("Diagnostics") {
                 Toggle("Performance overlay (⇧⌘O)", isOn: $model.settings.showOverlay)

@@ -50,6 +50,7 @@ final class InputManager: ObservableObject, @unchecked Sendable {
     /// L2/R2 jitter filter (TriggerFilter.swift), so a trigger release is not pushed out of chiaki's
     /// 8-event feedback history. Reset whenever the controller changes or input stops.
     private var triggerFilter = TriggerFilter()
+    private var buttonMapping = ControllerMapping.stored()
 
     private var hapticIntensity: ControllerEffectIntensity = .strong
     private var triggerIntensity: ControllerEffectIntensity = .strong
@@ -70,6 +71,7 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         GCController.shouldMonitorBackgroundEvents = true
         queue.async { [self] in
             guard !running else { return }
+            buttonMapping = ControllerMapping.stored()
             running = true
             let center = NotificationCenter.default
             observers.append(
@@ -155,7 +157,10 @@ final class InputManager: ObservableObject, @unchecked Sendable {
     }
 
     private func publishController(_ connected: ControllerIdentity?) {
-        let connection = connected == nil ? nil : controllerTransport.map { "Connected via \($0.rawValue)" } ?? (connected?.kind == .dualSense ? "Connected · transport unverified" : "Connected")
+        let connection =
+            connected == nil
+            ? nil
+            : controllerTransport.map { "Connected via \($0.rawValue)" } ?? (connected?.kind == .dualSense ? "Connected · transport unverified" : "Connected")
         DispatchQueue.main.async {
             let last = self.controllerStatus?.lastConnected ?? ControllerIdentity.stored()
             if let connected, connected != last { connected.save() }
@@ -405,7 +410,8 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         send(s, force: false)
     }
 
-    private func send(_ s: ControllerSnapshot, force: Bool) {
+    private func send(_ raw: ControllerSnapshot, force: Bool) {
+        let s = buttonMapping.apply(raw)
         if !force, let last = lastSent, last == s { return }
         lastSent = s
         if let target = sink {
@@ -509,8 +515,7 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         guard let t = lastTriggers, let ds = controller?.extendedGamepad as? GCDualSenseGamepad else { return }
         if force { dualSense?.setIntensity(haptic: hapticIntensity, trigger: triggerIntensity) }
         if triggerIntensity == .off {
-            if let dualSense, !hidTriggersFailed { dualSense.clearTriggers() }
-            else { ds.leftTrigger.setModeOff(); ds.rightTrigger.setModeOff() }
+            if let dualSense, !hidTriggersFailed { dualSense.clearTriggers() } else { ds.leftTrigger.setModeOff(); ds.rightTrigger.setModeOff() }
             return
         }
         if let dualSense, !hidTriggersFailed {
@@ -555,6 +560,13 @@ final class InputManager: ObservableObject, @unchecked Sendable {
 
     /// Handler queue only. Applies a changed Exact/Compatible setting to the connected DualSense.
     private func feedbackSettingMaybeChanged() {
+        let mapping = ControllerMapping.stored()
+        if mapping != buttonMapping {
+            send(ControllerSnapshot(), force: true)
+            buttonMapping = mapping
+            triggerFilter.reset()
+            sendIfChanged()
+        }
         guard running, let c = controller, c.extendedGamepad is GCDualSenseGamepad,
             DualSenseFeedbackMode.stored() != attachedFeedbackMode
         else { return }
@@ -564,7 +576,9 @@ final class InputManager: ObservableObject, @unchecked Sendable {
 
     /// Handler queue only. Falls back to Compatible when the HID device can't be opened.
     private func openDualSense() {
-        guard let output = DualSenseOutput.open(mode: attachedFeedbackMode, onTransport: { self.controllerTransport = $0 }, log: { Diagnostics.shared.event($0) }) else {
+        guard
+            let output = DualSenseOutput.open(mode: attachedFeedbackMode, onTransport: { self.controllerTransport = $0 }, log: { Diagnostics.shared.event($0) })
+        else {
             useCompatibleFeedback(reason: attachedFeedbackMode == .exact ? "HID unavailable" : "setting")
             return
         }
