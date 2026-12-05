@@ -42,14 +42,17 @@ struct SettingsView: View {
         .confirmationDialog("Delete Framelift logs?", isPresented: $confirmDeleteLogs, titleVisibility: .visible) {
             Button("Delete Logs", role: .destructive) {
                 guard !model.coordinator.isActive else { return }
-                do { try LogFolders.deleteLogs() }
-                catch { deleteError = error.localizedDescription }
+                do { try LogFolders.deleteLogs() } catch { deleteError = error.localizedDescription }
                 refreshLogAvailability()
             }
-        } message: { Text("Your video recordings will be kept.") }
+        } message: {
+            Text("Your video recordings will be kept.")
+        }
         .alert("Couldn't delete logs", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
             Button("OK") { deleteError = nil }
-        } message: { Text(deleteError ?? "") }
+        } message: {
+            Text(deleteError ?? "")
+        }
     }
 
     private var streamSettings: some View {
@@ -97,6 +100,9 @@ struct SettingsView: View {
             }
             Section("Clarity") {
                 Toggle("Automatically protect subtitles and HUD", isOn: $model.settings.protectSubtitles)
+                Toggle("Reduce crosshair trails (experimental)", isOn: $model.settings.reticleInputProtection)
+                    .disabled(!model.settings.protectSubtitles)
+                    .help("Protects a detected crosshair before generating frames. May add processing time or alter nearby detail.")
                 LabeledContent("Manual HUD regions", value: "\(model.settings.hudRegions.count)")
                 Button("Frame Generation Check…") { showFrameCheck = true }
                     .disabled(model.coordinator.isActive)

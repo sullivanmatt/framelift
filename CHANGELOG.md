@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Optional controller button remapping, including trigger mappings and a Cross/Circle swap.
+- Experimental crosshair protection before frame generation, off by default.
+- Presentation interval and submitted-frame diagnostics, with clearer frame-generation status.
+
+### Fixed
+
+- Prevent accumulated presentation delay on displays such as 144 Hz.
+- Release PSN notification locks on failure and cancellation; interrupt HTTP/STUN waits and clean up transferred sockets.
+- Preserve stream colour tags on generated frames.
+
 ## 1.0.4 - 2026-12-01
 
 ### Changed

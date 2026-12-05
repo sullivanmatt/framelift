@@ -38,7 +38,7 @@ enum VideoCodecKind: Int, Codable, CaseIterable, Sendable {
         let container = try decoder.singleValueContainer()
         switch try container.decode(Int.self) {
         case 0: self = .h264
-        case 1, 2: self = .hevc // Legacy HDR preferences used 2.
+        case 1, 2: self = .hevc  // Legacy HDR preferences used 2.
         default: throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown video codec")
         }
     }
@@ -71,7 +71,8 @@ struct HUDRegion: Codable, Equatable, Sendable {
 
     var box: SIMD4<Float>? {
         guard x >= 0, y >= 0, width >= 0.01, height >= 0.01,
-              x + width <= 1, y + height <= 1 else { return nil }
+            x + width <= 1, y + height <= 1
+        else { return nil }
         return SIMD4(Float(x), Float(y), Float(x + width), Float(y + height))
     }
 }
@@ -94,6 +95,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     /// Sampled at stream start.
     var keepLLFIWarm: Bool = true
     var protectSubtitles: Bool = true
+    var reticleInputProtection: Bool = false
     var hudRegions: [HUDRegion] = []
     var audioOffsetMs: Double = 0
     /// Copy pixels that don't move between the real frames (subtitles, HUD) into the generated frame.
@@ -106,7 +108,7 @@ struct StreamSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case width, height, streamFPS, bitrateKbps, codec, targetDisplayID, fullscreen, sceneCutFallback
         case showOverlay, keepLLFIWarm, keepStaticOverlays, blendFallback, sharpness, upscaler
-        case protectSubtitles, hudRegions, audioOffsetMs
+        case protectSubtitles, hudRegions, audioOffsetMs, reticleInputProtection
     }
 }
 
@@ -126,6 +128,7 @@ extension StreamSettings {
         showOverlay = try c.decodeIfPresent(Bool.self, forKey: .showOverlay) ?? showOverlay
         keepLLFIWarm = try c.decodeIfPresent(Bool.self, forKey: .keepLLFIWarm) ?? keepLLFIWarm
         protectSubtitles = try c.decodeIfPresent(Bool.self, forKey: .protectSubtitles) ?? protectSubtitles
+        reticleInputProtection = try c.decodeIfPresent(Bool.self, forKey: .reticleInputProtection) ?? reticleInputProtection
         if let regions = try? c.decode([HUDRegion].self, forKey: .hudRegions) {
             hudRegions = Array(regions.lazy.filter { $0.box != nil }.prefix(HUDRegion.limit))
         }

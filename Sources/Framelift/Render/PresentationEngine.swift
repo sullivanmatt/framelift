@@ -11,6 +11,7 @@ import os
 final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable {
     var onVideoPresented: ((Double, Double) -> Void)?
     var onFramePresented: ((CVPixelBuffer, ColourTags, Double) -> Void)?
+    private var reticleProtection: ReticleProtection?
     private let subtitles = SubtitleDetector()
     private let hud = HUDDetector()
     // MARK: Public knobs (not in the frozen StreamSettings; wire from the app)
@@ -91,7 +92,8 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     private var interpSamples = 0
     private var lastTelemetryPush: Double = 0
 
-    init(view: MetalPresenterView, settings: StreamSettings, internet: Bool = false, telemetry: Telemetry = .shared, renderTelemetry: RenderTelemetry = .shared) {
+    init(view: MetalPresenterView, settings: StreamSettings, internet: Bool = false, telemetry: Telemetry = .shared, renderTelemetry: RenderTelemetry = .shared)
+    {
         self.view = view
         self.thread = view.renderThread
         self.settings = settings
@@ -113,9 +115,10 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             self.view.sharpness = Float(settings.sharpness)
             self.view.upscaler = settings.upscaler
         }
-        Diagnostics.shared.event(internet && settings.streamFPS >= 50
-            ? "render: direct frames for 60 fps Internet Play"
-            : "render: frame generation Apple ML interpolation")
+        Diagnostics.shared.event(
+            internet && settings.streamFPS >= 50
+                ? "render: direct frames for 60 fps Internet Play"
+                : "render: frame generation Apple ML interpolation")
     }
 
     private func perform(_ block: @escaping () -> Void) { thread.perform(block) }
@@ -157,6 +160,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             self.pacer.reset()
             self.interpSamples = 0
             self.llfi?.reset()
+            self.stats.resetPresentation()
         }
     }
 
@@ -164,6 +168,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
     private func rebuildBackends() {
         blender = nil
+        reticleProtection = nil
         llfi = nil
         interpSamples = 0
         pacer.reset()
@@ -173,6 +178,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         }
         guard let ctx else { setGate("none (no Metal)"); return }
         blender = try? FrameBlender(context: ctx)
+        reticleProtection = try? ReticleProtection(context: ctx)
         if AppleLLFIInterpolator.isSupported {
             let l = AppleLLFIInterpolator(keepWarm: settings.keepLLFIWarm)
             l.prepare(width: Int(settings.width), height: Int(settings.height))
@@ -315,7 +321,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         let ep = epoch
         guard let seq = records[id]?.frame.sequence else { return }
         if !settings.sceneCutFallback { records[id]?.cut = false }
-        let anchor = pacer.anchor(of: id)
 
         if settings.sceneCutFallback, let det = cutDetector {
             det.detect(previous: previous, current: current) { [weak self] r in
@@ -333,9 +338,27 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                 }
             }
         }
+        if settings.protectSubtitles && settings.reticleInputProtection, let protection = reticleProtection {
+            protection.prepare(previous: previous, current: current) { [weak self] pair in
+                self?.perform {
+                    guard let self, ep == self.epoch, self.records[id] != nil, self.records[id]?.cut != true else { return }
+                    self.interpolatePair(id: id, previous: previous, current: current, interpolator: interpolator, prepared: pair)
+                }
+            }
+        } else {
+            interpolatePair(id: id, previous: previous, current: current, interpolator: interpolator, prepared: nil)
+        }
+    }
+
+    private func interpolatePair(
+        id: UInt64, previous: CVPixelBuffer, current: CVPixelBuffer,
+        interpolator: AppleLLFIInterpolator, prepared: ReticleProtection.Pair?
+    ) {
+        let ep = epoch
+        guard let seq = records[id]?.frame.sequence else { return }
         Diagnostics.shared.mark(.interpStart, sequence: seq)
         let sp = Diagnostics.signposter.beginInterval("interpolate", id: Diagnostics.signposter.makeSignpostID())
-        interpolator.interpolate(previous: previous, current: current) { [weak self] r in
+        interpolator.interpolate(previous: prepared?.filledPrevious ?? previous, current: prepared?.filledCurrent ?? current) { [weak self] r in
             self?.perform {
                 Diagnostics.signposter.endInterval("interpolate", sp)
                 guard let self, ep == self.epoch else { return }
@@ -344,28 +367,39 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                     self.stats.noteInterpolation(ms: r.wallMs)
                     // Budget after the first frames (pipeline compile, clocks).
                     self.interpSamples += 1
-                    if self.interpSamples > 10, let anchor { self.pacer.noteReadyOffset(CACurrentMediaTime() - anchor) }
                 } else if let e = r.error {
                     Diagnostics.shared.event("render: \(interpolator.backendName) failed seq \(seq): \(e)")
                 }
-                let automatic = self.settings.protectSubtitles
-                let manual = self.settings.hudRegions.compactMap(\.box)
-                guard r.frames.count == 1, automatic || !manual.isEmpty, let blender = self.blender else {
-                    self.midArrived(id: id, buffers: r.frames)
-                    return
-                }
-                let mid = r.frames[0]
-                let completion: (CVPixelBuffer?) -> Void = { [weak self] out in
-                    self?.perform {
-                        guard let self, ep == self.epoch else { return }
-                        self.midArrived(id: id, buffers: [out ?? mid])
+                guard let mid = r.frames.first else { self.midArrived(id: id, buffers: []); return }
+                if let prepared, let protection = self.reticleProtection {
+                    protection.restore(prepared, generated: mid) { [weak self] out in
+                        self?.perform {
+                            guard let self, ep == self.epoch else { return }
+                            guard let out else { self.midArrived(id: id, buffers: []); return }
+                            self.protectGenerated(id: id, previous: previous, current: current, mid: out, reticleRestored: true)
+                        }
                     }
+                } else {
+                    self.protectGenerated(id: id, previous: previous, current: current, mid: mid, reticleRestored: false)
                 }
-                let time = CACurrentMediaTime()
-                blender.keepSubtitles(previous: previous, current: current, generated: mid,
-                    regions: automatic ? self.subtitles.regions(for: current, at: time) : [],
-                    hudRegions: manual + (automatic ? self.hud.regions(previous: previous, current: current, at: time) : []),
-                    protectCrosshair: automatic, completion: completion)
+            }
+        }
+    }
+
+    private func protectGenerated(id: UInt64, previous: CVPixelBuffer, current: CVPixelBuffer, mid: CVPixelBuffer, reticleRestored: Bool) {
+        let automatic = settings.protectSubtitles
+        let manual = settings.hudRegions.compactMap(\.box)
+        guard automatic || !manual.isEmpty, let blender else { midArrived(id: id, buffers: [mid]); return }
+        let ep = epoch, time = CACurrentMediaTime()
+        blender.keepSubtitles(
+            previous: previous, current: current, generated: mid,
+            regions: automatic ? subtitles.regions(for: current, at: time) : [],
+            hudRegions: manual + (automatic ? hud.regions(previous: previous, current: current, at: time) : []),
+            protectCrosshair: automatic && !reticleRestored
+        ) { [weak self] out in
+            self?.perform {
+                guard let self, ep == self.epoch else { return }
+                self.midArrived(id: id, buffers: [out ?? mid])
             }
         }
     }
@@ -373,6 +407,9 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     private func midArrived(id: UInt64, buffers: [CVPixelBuffer]) {
         guard var rec = records[id], rec.cut != true, rec.mids.isEmpty else { return }
         rec.mids = buffers
+        if !buffers.isEmpty, interpSamples > 10, let anchor = pacer.anchor(of: id) {
+            pacer.noteReadyOffset(CACurrentMediaTime() - anchor)
+        }
         records[id] = rec
         pacer.midFinished(id: id, ok: !buffers.isEmpty)
         if let midpoint = buffers.first { requestUpscale(midpoint, id: id, generated: true) }
@@ -385,8 +422,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             guard let buffer else { return }
             self?.perform {
                 guard let self, let mlUpscaler, self.mlUpscaler === mlUpscaler else { return }
-                if generated { self.records[id]?.upscaledMid = buffer }
-                else { self.records[id]?.upscaledReal = buffer }
+                if generated { self.records[id]?.upscaledMid = buffer } else { self.records[id]?.upscaledReal = buffer }
             }
         }
     }
@@ -449,11 +485,13 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             self.cancelWait()
             self.held = nil
             self.pacer.resetPresentLag()
+            self.stats.resetPresentation()
         }
     }
 
     func presenterVisibilityChanged(_ view: MetalPresenterView, visible: Bool) {
         perform {
+            self.stats.resetPresentation()
             let now = CACurrentMediaTime()
             self.handleWatchdog(self.watchdog.noteVisible(visible, at: now))
         }
@@ -468,7 +506,9 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             if early {
                 Diagnostics.shared.setBackend(Source.repeatReal.rawValue, discontinuity: rec.frame.discontinuity, sequence: rec.frame.sequence)
             }
-            present(rec.frame.pixelBuffer, upscaled: rec.upscaledReal, generated: false, first: false, frame: rec.frame, drawable: drawable, target: target, refresh: refresh)
+            present(
+                rec.frame.pixelBuffer, upscaled: rec.upscaledReal, generated: false, first: false, frame: rec.frame, drawable: drawable, target: target,
+                refresh: refresh)
         case let .generated(id, index):
             guard let rec = records[id], !rec.mids.isEmpty else { break }
             let mid = rec.mids[min(index, rec.mids.count - 1)]
@@ -506,7 +546,8 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         let arrival = HostClock.seconds(frame.arrivalHostTime)
         let seq = frame.sequence
         let sp = Diagnostics.signposter.beginInterval("present", id: Diagnostics.signposter.makeSignpostID())
-        let ok = view.render(buffer, upscaled: upscaled, tags: frame.colourTags, drawable: drawable, targetTime: target, refresh: refresh) { [weak self] presented in
+        let ok = view.render(buffer, upscaled: upscaled, tags: frame.colourTags, drawable: drawable, targetTime: target, refresh: refresh) {
+            [weak self] presented in
             Diagnostics.signposter.endInterval("present", sp)
             if presented > 0, !generated || first {
                 Diagnostics.shared.mark(generated ? .midPresented : .realPresented, sequence: seq, at: HostClock.ticks(seconds: presented))
@@ -526,6 +567,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         }
         if ok {
             let now = CACurrentMediaTime()
+            stats.noteSubmitted(at: now)
             watchdog.noteCommitted(at: now)
             // Handoff lag: frame arrival to handing it to the display.
             if !generated, arrival > 0 { stats.noteHandoff(ms: (now - arrival) * 1000) }
@@ -662,6 +704,22 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             HUDLine(text: "Mac video \(Int(s.latencyP50.rounded())) ms  ML \(Int(s.interpP50.rounded())) ms"),
             HUDLine(text: String(format: "%.0f Mbps  lost %llu", net.bitrateKbps / 1000, net.packetsLost)),
         ]
+        if let p95 = s.presentation.p95Ms, let maximum = s.presentation.maximumMs {
+            lines.append(HUDLine(text: String(format: "Submit %.0f  gaps p95 %.1f max %.1f ms", s.submitted, p95, maximum)))
+        }
+        if let low = s.presentation.lowFPS200ms {
+            lines.append(HUDLine(text: String(format: "Shown 1%% low (200 ms) %.1f FPS", low)))
+        }
+        if gateReason.hasPrefix("none") {
+            let status = gateReason.contains("loading") ? "Frame generation is loading" : "Frame generation unavailable"
+            lines.append(HUDLine(text: status))
+        } else if gateReason.contains("display too slow") {
+            lines.append(HUDLine(text: "Display refresh too low for generation"))
+        } else if gateReason.contains("unsupported pixel format") {
+            lines.append(HUDLine(text: "Frame format cannot be interpolated"))
+        } else if gateReason.hasPrefix("Apple ML"), hudOffStreak >= 2, s.generated < effectiveFPS - 2 {
+            lines.append(HUDLine(text: "Generation missing deadlines"))
+        }
         if let probe = LatencyProbe.status.text { lines.append(HUDLine(text: probe)) }
         if let notice = activeNotice { lines.append(notice) }
         view.setHUD(lines)
@@ -671,6 +729,8 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     final class Stats: @unchecked Sendable {
         private let lock = NSLock()
         private var presented: [(time: Double, generated: Bool)] = []
+        private var submitted: [Double] = []
+        private var timing = PresentationTiming()
         private var latency = PercentileWindow(capacity: 120)
         private var handoff = PercentileWindow(capacity: 150)
         private var generatedLatency = PercentileWindow(capacity: 120)
@@ -679,11 +739,23 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
         /// A present that got no drawable (or no command buffer) and was never committed.
         func noteRenderFailed() { lock.withLock { renderFailed += 1 } }
+        func noteSubmitted(at time: Double) {
+            lock.withLock {
+                submitted.append(time)
+                submitted.removeAll { $0 < time - 2 }
+            }
+        }
+        func resetPresentation() {
+            lock.withLock {
+                presented.removeAll(); submitted.removeAll(); timing.breakContinuity()
+            }
+        }
 
         func notePresented(at time: Double, generated: Bool, arrival: Double?) {
             lock.withLock {
                 guard time > 0 else { unpresented += 1; return }
                 presented.append((time, generated))
+                timing.observe(time)
                 if presented.count > 1000 { presented.removeFirst(presented.count - 1000) }
                 if let arrival, arrival > 0 {
                     if generated { generatedLatency.add((time - arrival) * 1000) } else { latency.add((time - arrival) * 1000) }
@@ -698,6 +770,8 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             var displayed, generated, interpP50, interpP99, latencyP50, generatedLatencyP50: Double
             var handoffMean, handoffP95, latencyMean, latencyP95: Double
             var unpresented, renderFailed: UInt64
+            var submitted: Double
+            var presentation: PresentationTiming.Snapshot
         }
 
         func snapshot(now: Double) -> Snapshot {
@@ -711,7 +785,9 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                     latencyP50: latency.percentile(0.5), generatedLatencyP50: generatedLatency.percentile(0.5),
                     handoffMean: handoff.mean, handoffP95: handoff.percentile(0.95),
                     latencyMean: latency.mean, latencyP95: latency.percentile(0.95),
-                    unpresented: unpresented, renderFailed: renderFailed)
+                    unpresented: unpresented, renderFailed: renderFailed,
+                    submitted: Double(submitted.filter { $0 > start && $0 <= end }.count),
+                    presentation: timing.snapshot(now: now))
             }
         }
     }
