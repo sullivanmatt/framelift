@@ -85,11 +85,14 @@ int main(void) {
     s=session();bool joined=false;CHECK(chiaki_thread_create(&s->ws_thread,delay_worker,&joined)==CHIAKI_ERR_SUCCESS);s->ws_thread_created=true;
     chiaki_holepunch_main_thread_cancel(s,true);chiaki_holepunch_session_fini(s);CHECK(joined);
     s=session();int listener=socket(AF_INET,SOCK_STREAM,0);CHECK(listener>=0);
+    int selected=socket(AF_INET,SOCK_DGRAM,0);CHECK(selected>=0);
+    *chiaki_get_holepunch_sock(s,CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL)=selected;
     Http http={s,CURLE_OK,bound_port(listener)};CHECK(listen(listener,1)==0);pthread_t worker;
     CHECK(pthread_create(&worker,NULL,http_waiter,&http)==0);usleep(20000);
     uint64_t begin=chiaki_time_now_monotonic_ms();chiaki_holepunch_main_thread_cancel(s,true);
     CHECK(pthread_join(worker,NULL)==0);CHECK(http.result==CURLE_ABORTED_BY_CALLBACK);
     CHECK(chiaki_time_now_monotonic_ms()-begin<2000);close(listener);chiaki_holepunch_session_fini(s);
+    CHECK(fcntl(selected,F_GETFD)==-1&&errno==EBADF);
     s=session();listener=socket(AF_INET,SOCK_DGRAM,0);CHECK(listener>=0);
     Stun stun={s,socket(AF_INET,SOCK_DGRAM,0),bound_port(listener),true};CHECK(stun.sock>=0);
     CHECK(pthread_create(&worker,NULL,stun_waiter,&stun)==0);usleep(20000);

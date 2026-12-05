@@ -473,7 +473,21 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      {
          session->main_should_stop = false;
          chiaki_mutex_unlock(&session->stop_mutex);
-@@ -1641,7 +1700,7 @@
+@@ -1640,8 +1699,12 @@
+             port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL ? "control" : "data");
+         goto cleanup;
+     }
++    // check_candidates relinquishes ownership on success, before ACCEPT can fail.
++    chiaki_mutex_lock(&session->state_mutex);
++    *chiaki_get_holepunch_sock(session, port_type) = sock;
++    chiaki_mutex_unlock(&session->state_mutex);
+     chiaki_mutex_lock(&session->stop_mutex);
+-    if(session->main_should_stop)
++    if(session->main_should_stop || session->ws_thread_should_stop)
+     {
+         session->main_should_stop = false;
+         chiaki_mutex_unlock(&session->stop_mutex);
+@@ -1658,7 +1721,7 @@
          goto cleanup;
      }
      chiaki_mutex_lock(&session->stop_mutex);
@@ -482,16 +496,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      {
          session->main_should_stop = false;
          chiaki_mutex_unlock(&session->stop_mutex);
-@@ -1658,7 +1717,7 @@
-         goto cleanup;
-     }
-     chiaki_mutex_lock(&session->stop_mutex);
--    if(session->main_should_stop)
-+    if(session->main_should_stop || session->ws_thread_should_stop)
-     {
-         session->main_should_stop = false;
-         chiaki_mutex_unlock(&session->stop_mutex);
-@@ -1702,7 +1761,7 @@
+@@ -1702,7 +1765,7 @@
          goto cleanup_msg;
      }
      chiaki_mutex_lock(&session->stop_mutex);
@@ -500,7 +505,20 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      {
          session->main_should_stop = false;
          chiaki_mutex_unlock(&session->stop_mutex);
-@@ -1730,7 +1789,7 @@
+@@ -1717,20 +1780,18 @@
+     if(port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL)
+     {
+         session->state |= SESSION_STATE_CTRL_ESTABLISHED;
+-        session->ctrl_sock = sock;
+         session->ctrl_port = selected_candidate.port;
+         CHIAKI_LOGV(session->log, "chiaki_holepunch_session_punch_holes: Control connection established.");
+     }
+     else
+     {
+         session->state |= SESSION_STATE_DATA_ESTABLISHED;
+-        session->data_sock = sock;
+         CHIAKI_LOGV(session->log, "chiaki_holepunch_session_punch_holes: Data connection established.");
+     }
      chiaki_mutex_unlock(&session->state_mutex);
  
      chiaki_mutex_lock(&session->stop_mutex);
@@ -509,7 +527,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      {
          session->main_should_stop = false;
          chiaki_mutex_unlock(&session->stop_mutex);
-@@ -1815,7 +1874,7 @@
+@@ -1815,7 +1876,7 @@
      chiaki_mutex_lock(&session->state_mutex);
      bool ws_open = session->ws_open;
      chiaki_mutex_unlock(&session->state_mutex);
@@ -518,7 +536,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      {
          ChiakiErrorCode err = deleteSession(session);
          if(err != CHIAKI_ERR_SUCCESS)
-@@ -1915,6 +1974,8 @@
+@@ -1915,6 +1976,8 @@
          CHIAKI_SOCKET_CLOSE(session->ipv4_sock);
      if(!CHIAKI_SOCKET_IS_INVALID(session->ipv6_sock))
          CHIAKI_SOCKET_CLOSE(session->ipv6_sock);
@@ -527,7 +545,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      chiaki_stop_pipe_fini(&session->select_pipe);
      chiaki_stop_pipe_fini(&session->notif_pipe);
      chiaki_mutex_fini(&session->notif_mutex);
-@@ -2016,6 +2077,7 @@
+@@ -2016,6 +2079,7 @@
      if(res != CURLE_OK)
          CHIAKI_LOGW(session->log, "get_websocket_fqdn: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
  
@@ -535,7 +553,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      res = curl_easy_perform(curl);
      curl_slist_free_all(headers);
      ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
-@@ -2184,6 +2246,7 @@
+@@ -2184,6 +2248,7 @@
      if(!curl)
      {
          CHIAKI_LOGE(session->log, "Curl could not init");
@@ -543,7 +561,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
          return NULL;
      }
      struct curl_slist *headers = NULL;
-@@ -2590,14 +2653,7 @@
+@@ -2590,14 +2655,7 @@
      free(buf);
  cleanup:
      curl_easy_cleanup(curl);
@@ -559,7 +577,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
  
      return NULL;
  }
-@@ -3234,6 +3290,7 @@
+@@ -3234,6 +3292,7 @@
          CHIAKI_LOGW(session->log, "http_create_session: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
  
      ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
@@ -567,7 +585,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      res = curl_easy_perform(curl);
      curl_slist_free_all(headers);
      if (res != CURLE_OK)
-@@ -3356,6 +3413,7 @@
+@@ -3356,6 +3415,7 @@
          CHIAKI_LOGW(session->log, "http_check_session: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
  
      ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
@@ -575,7 +593,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      res = curl_easy_perform(curl);
      curl_slist_free_all(headers);
      if (res != CURLE_OK)
-@@ -3482,6 +3540,7 @@
+@@ -3482,6 +3542,7 @@
  
      CHIAKI_LOGV(session->log, "http_start_session: Sending JSON:\n%s", envelope_buf);
  
@@ -583,7 +601,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      res = curl_easy_perform(curl);
      curl_slist_free_all(headers);
      CHIAKI_LOGV(session->log, "http_start_session: Received JSON:\n%.*s", (int)response_data.size, response_data.data);
-@@ -3600,6 +3659,7 @@
+@@ -3600,6 +3661,7 @@
      if(res != CURLE_OK)
          CHIAKI_LOGW(session->log, "http_send_session_message: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
  
@@ -591,7 +609,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      res = curl_easy_perform(curl);
      curl_slist_free_all(headers);
      if (res != CURLE_OK)
-@@ -3680,6 +3740,7 @@
+@@ -3680,6 +3742,7 @@
      if(res != CURLE_OK)
          CHIAKI_LOGW(session->log, "delete_session: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
  
@@ -599,7 +617,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      res = curl_easy_perform(curl);
      curl_slist_free_all(headers);
      if (res != CURLE_OK)
-@@ -3952,7 +4013,7 @@
+@@ -3952,7 +4015,7 @@
          {
              CHIAKI_LOGW(session->log, "Getting stun servers returned error %s", chiaki_error_string(err));
          }
@@ -608,7 +626,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
          {
              CHIAKI_LOGE(session->log, "get_client_addr_remote_stun: Failed to get external address");
              return false;
-@@ -3961,7 +4022,7 @@
+@@ -3961,7 +4024,7 @@
      }
      if(ipv4)
      {
@@ -617,7 +635,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
          {
              CHIAKI_LOGE(session->log, "get_client_addr_remote_stun: Failed to get external address");
              return false;
-@@ -3969,7 +4030,7 @@
+@@ -3969,7 +4032,7 @@
      }
      else
      {
@@ -626,7 +644,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
          {
              CHIAKI_LOGE(session->log, "get_client_addr_remote_stun: Failed to get external address");
              return false;
-@@ -5301,42 +5362,47 @@
+@@ -5301,42 +5364,47 @@
      Session *session, Notification** out,
      uint16_t types, uint64_t timeout_ms)
  {
@@ -704,7 +722,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
          while (notif != NULL && notif != last_known)
          {
              if (notif->type & types)
-@@ -6025,6 +6091,7 @@
+@@ -6025,6 +6093,7 @@
      if(res != CURLE_OK)
          CHIAKI_LOGW(session->log, "get_stun_servers: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
  
@@ -712,7 +730,7 @@ Keeps chiaki-ng 43728af2's certificate recovery and WebSocket thread tracking.
      res = curl_easy_perform(curl);
      if (res != CURLE_OK)
      {
-@@ -6114,6 +6181,7 @@
+@@ -6114,6 +6183,7 @@
      if(res != CURLE_OK)
          CHIAKI_LOGW(session->log, "get_stun_servers: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
  
