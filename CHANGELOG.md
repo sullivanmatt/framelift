@@ -101,7 +101,7 @@ First public version.
 
 ### Added
 
-- Native macOS PS5 Remote Play client for Apple Silicon, built on chiaki-ng's C library and a C++20 Remote Play core ported from Veyra.
+- Native macOS PS5 Remote Play client for Apple Silicon.
 - Console discovery on the local network, wake from rest mode, and pairing with a PIN and Sign in with PlayStation. Remote Play keys are stored in an owner-only file on the Mac.
 - Hardware H.264 and HEVC decoding with VideoToolbox. The stream keeps decoding through packet loss instead of freezing until the next keyframe.
 - 1080p at 30 fps, interpolated to 60 fps with Apple’s VideoToolbox.

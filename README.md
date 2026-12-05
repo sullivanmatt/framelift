@@ -75,12 +75,8 @@ Tested on a MacBook Air with M4 and a 120 Hz display: a generated frame takes ab
 - [Building from source and contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-## Credits
-
-Built on [chiaki-ng](https://github.com/streetpea/chiaki-ng) and the original Chiaki by Florian Märkl, with code ported from [Veyra](https://github.com/Likely7/Veyra-NRVideo), [PushFPS](https://github.com/DosukaSOL/PushFPS) and [P5M](https://github.com/beecrepaldi-afk/P5M). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
 ## License
 
-[AGPL-3.0](LICENSE). Individual files keep their own SPDX license headers (GPL-3.0 for code ported from Veyra and PushFPS, AGPL-3.0 with an OpenSSL exception for chiaki-ng).
+[AGPL-3.0](LICENSE). Individual files retain their license notices. See [third-party credits and licenses](THIRD_PARTY_NOTICES.md).
 
 Not affiliated with, endorsed or sponsored by Sony Interactive Entertainment. PlayStation, PS5 and DualSense are trademarks of Sony Interactive Entertainment Inc.
