@@ -13,6 +13,7 @@ import Testing
 
 @Suite(.serialized) struct OfflineMotionBenchmark {
     @Test func metalMatchesUpstreamCPUReference() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
         let w = 320, h = 192, gpu = try MotionGPU(), state = try #require(fmotion_create())
         defer { fmotion_destroy(state) }
         var a = [UInt8](repeating: 255, count: w * h * 4), b = a

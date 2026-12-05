@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import CoreVideo
 import Foundation
+import Metal
 import Testing
 @testable import Framelift
 
 struct SubtitleGuardTests {
     @Test func reticleInputsAreFilledAndOnlyConfirmedArmsAreRestored() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { return }
         let width = 1280, height = 720
         var a = [UInt8](repeating: 45, count: width * height), b = [UInt8](repeating: 70, count: width * height)
         drawReticle(in: &a, width: width, height: height); drawReticle(in: &b, width: width, height: height)
