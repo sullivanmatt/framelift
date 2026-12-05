@@ -45,6 +45,7 @@ final class AppleLLFIInterpolator: @unchecked Sendable {
             var mid: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &mid)
             guard let mid else { return nil }
+            CVBufferPropagateAttachments(current, mid)
             ptsCounter += 2
             let t = ptsCounter
             guard let src = VTFrameProcessorFrame(buffer: current, presentationTimeStamp: CMTime(value: t, timescale: 60)),
