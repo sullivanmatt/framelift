@@ -318,7 +318,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     }
 
     private func startPair(id: UInt64, previous: CVPixelBuffer, current: CVPixelBuffer, interpolator: AppleLLFIInterpolator) {
-        let ep = epoch
+        let ep = epoch, anchor = pacer.anchor(of: id)
         guard let seq = records[id]?.frame.sequence else { return }
         if !settings.sceneCutFallback { records[id]?.cut = false }
 
@@ -342,17 +342,17 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             protection.prepare(previous: previous, current: current) { [weak self] pair in
                 self?.perform {
                     guard let self, ep == self.epoch, self.records[id] != nil, self.records[id]?.cut != true else { return }
-                    self.interpolatePair(id: id, previous: previous, current: current, interpolator: interpolator, prepared: pair)
+                    self.interpolatePair(id: id, previous: previous, current: current, interpolator: interpolator, prepared: pair, anchor: anchor)
                 }
             }
         } else {
-            interpolatePair(id: id, previous: previous, current: current, interpolator: interpolator, prepared: nil)
+            interpolatePair(id: id, previous: previous, current: current, interpolator: interpolator, prepared: nil, anchor: anchor)
         }
     }
 
     private func interpolatePair(
         id: UInt64, previous: CVPixelBuffer, current: CVPixelBuffer,
-        interpolator: AppleLLFIInterpolator, prepared: ReticleProtection.Pair?
+        interpolator: AppleLLFIInterpolator, prepared: ReticleProtection.Pair?, anchor: Double?
     ) {
         let ep = epoch
         guard let seq = records[id]?.frame.sequence else { return }
@@ -370,26 +370,26 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                 } else if let e = r.error {
                     Diagnostics.shared.event("render: \(interpolator.backendName) failed seq \(seq): \(e)")
                 }
-                guard let mid = r.frames.first else { self.midArrived(id: id, buffers: []); return }
+                guard let mid = r.frames.first else { self.midArrived(id: id, buffers: [], anchor: anchor); return }
                 if let prepared, let protection = self.reticleProtection {
                     protection.restore(prepared, generated: mid) { [weak self] out in
                         self?.perform {
                             guard let self, ep == self.epoch else { return }
-                            guard let out else { self.midArrived(id: id, buffers: []); return }
-                            self.protectGenerated(id: id, previous: previous, current: current, mid: out, reticleRestored: true)
+                            guard let out else { self.midArrived(id: id, buffers: [], anchor: anchor); return }
+                            self.protectGenerated(id: id, previous: previous, current: current, mid: out, reticleRestored: true, anchor: anchor)
                         }
                     }
                 } else {
-                    self.protectGenerated(id: id, previous: previous, current: current, mid: mid, reticleRestored: false)
+                    self.protectGenerated(id: id, previous: previous, current: current, mid: mid, reticleRestored: false, anchor: anchor)
                 }
             }
         }
     }
 
-    private func protectGenerated(id: UInt64, previous: CVPixelBuffer, current: CVPixelBuffer, mid: CVPixelBuffer, reticleRestored: Bool) {
+    private func protectGenerated(id: UInt64, previous: CVPixelBuffer, current: CVPixelBuffer, mid: CVPixelBuffer, reticleRestored: Bool, anchor: Double?) {
         let automatic = settings.protectSubtitles
         let manual = settings.hudRegions.compactMap(\.box)
-        guard automatic || !manual.isEmpty, let blender else { midArrived(id: id, buffers: [mid]); return }
+        guard automatic || !manual.isEmpty, let blender else { midArrived(id: id, buffers: [mid], anchor: anchor); return }
         let ep = epoch, time = CACurrentMediaTime()
         blender.keepSubtitles(
             previous: previous, current: current, generated: mid,
@@ -399,17 +399,19 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         ) { [weak self] out in
             self?.perform {
                 guard let self, ep == self.epoch else { return }
-                self.midArrived(id: id, buffers: [out ?? mid])
+                self.midArrived(id: id, buffers: [out ?? mid], anchor: anchor)
             }
         }
     }
 
-    private func midArrived(id: UInt64, buffers: [CVPixelBuffer]) {
-        guard var rec = records[id], rec.cut != true, rec.mids.isEmpty else { return }
-        rec.mids = buffers
-        if !buffers.isEmpty, interpSamples > 10, let anchor = pacer.anchor(of: id) {
+    private func midArrived(id: UInt64, buffers: [CVPixelBuffer], anchor: Double?) {
+        guard records[id]?.cut != true else { return }
+        // Late completions still teach the budget after their presentation slot has expired.
+        if !buffers.isEmpty, interpSamples > 10, let anchor {
             pacer.noteReadyOffset(CACurrentMediaTime() - anchor)
         }
+        guard var rec = records[id], rec.mids.isEmpty else { return }
+        rec.mids = buffers
         records[id] = rec
         pacer.midFinished(id: id, ok: !buffers.isEmpty)
         if let midpoint = buffers.first { requestUpscale(midpoint, id: id, generated: true) }
