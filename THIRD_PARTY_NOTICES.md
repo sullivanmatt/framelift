@@ -8,7 +8,7 @@ Framelift first shipped its ports and modifications on November 23, 2026. Releas
 
 | Component | Upstream | License | What we use |
 | --- | --- | --- | --- |
-| Veyra | https://github.com/Likely7/Veyra-NRVideo | GPL-3.0-only ([license](licenses/GPL-3.0-Veyra.txt)) | C++ Remote Play core, trigger filter, scene-cut shader, Lanczos downscaling ([f5c56a5](https://github.com/Likely7/Veyra-NRVideo/commit/f5c56a5)), and chiaki-ng video-metadata patch. |
+| Veyra | https://github.com/Likely7/Veyra-NRVideo | GPL-3.0-only ([license](licenses/GPL-3.0-Veyra.txt)); chiaki patches retain AGPL-3.0-only with the OpenSSL exception | C++ Remote Play core, trigger filter, scene-cut shader, Lanczos downscaling ([f5c56a5](https://github.com/Likely7/Veyra-NRVideo/commit/f5c56a5)), video metadata, and PSN notification, cancellation and socket-ownership fixes adapted from `20e5f218`. |
 | PushFPS | https://github.com/DosukaSOL/PushFPS | GPL-3.0-or-later. Copyright (C) 2026 DosukaSOL and the PushFPS contributors. | Controller queue, reconnect waits, receive-buffer sizing, controller selection, and frame-pacing ideas. PushFPS is a modified version of Veyra. |
 | P5M | https://github.com/beecrepaldi-afk/P5M | AGPL-3.0. The chiaki-ng patches use AGPL-3.0-only with the OpenSSL exception. | Takion transport patches and DualSense output layouts, report sequencing, and haptics pump constants. |
 
@@ -37,7 +37,7 @@ Framelift first shipped its ports and modifications on November 23, 2026. Releas
 | libevent | https://libevent.org/, from Homebrew `libevent` | BSD-3-Clause ([licenses/libevent.txt](licenses/libevent.txt)) | Linked because libchiaki requires it (`libevent`, `libevent_pthreads`). Used by chiaki-ng's internet connection (holepunch) code. |
 | zlib | Provided by macOS (`/usr/lib/libz`) | zlib license | Linked as a system library; not shipped with the app. |
 
-Framelift plays on the local network only and does not start chiaki-ng's internet connection code, but the libraries are still linked. The Homebrew versions are whatever `brew install` provides when you build. The license files in `licenses/` were copied from the installed Homebrew packages and the pinned chiaki-ng submodules.
+Framelift uses chiaki-ng for local and Internet Play. The Homebrew versions are whatever `brew install` provides when you build. The license files in `licenses/` were copied from the installed Homebrew packages and the pinned chiaki-ng submodules.
 
 ## Bundled framework
 
