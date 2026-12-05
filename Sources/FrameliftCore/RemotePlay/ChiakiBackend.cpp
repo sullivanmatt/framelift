@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Uses chiaki-ng's AGPL-3.0-only + OpenSSL-exception APIs; retain both licenses.
 #include "framelift/remoteplay/ChiakiBackend.h"
+#include "MicrophoneSender.h"
 #include <chiaki/session.h>
 #if !defined(CHIAKI_VEYRA_VIDEO_METADATA_API) || CHIAKI_VEYRA_VIDEO_METADATA_API != 1
 #error The reviewed Chiaki video metadata patch is required
@@ -375,7 +376,7 @@ BackendResult ChiakiBackend::setMicrophone(bool enabled){
 }
 void ChiakiBackend::submitMicrophone(int16_t* samples) noexcept {
     if(p_&&p_->onOwner()&&p_->connected&&p_->microphoneEnabled)
-        chiaki_opus_encoder_frame(samples,&p_->microphone);
+        sendMicrophoneIfActive(p_->session.stream_connection,p_->microphone,samples);
 }
 BackendResult ChiakiBackend::submitController(const ControllerState& state){
     if(!p_||!p_->onOwner()||!p_->started)return {false,-1106,"controller_without_session"};

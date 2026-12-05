@@ -174,7 +174,8 @@ struct VRSession {
     std::array<char, 9> pin{};
     bool idrRequested = false;
     using MicrophoneBlock = std::array<int16_t, VR_MICROPHONE_SAMPLES>;
-    std::array<MicrophoneBlock, 4> microphoneBlocks{};
+    // AVAudioEngine taps can deliver up to 400 ms of audio in one callback.
+    std::array<MicrophoneBlock, 64> microphoneBlocks{};
     size_t microphoneCount = 0;
     bool microphoneWanted = false;
     std::optional<std::pair<bool, int32_t>> microphoneRequest;
