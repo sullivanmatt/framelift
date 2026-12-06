@@ -38,6 +38,8 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
     private var closingProgrammatically = false
     private var didClose = false
     private let targetScreen: NSScreen
+    /// Puts the stream's display on a multiple of 60 Hz while the window is up.
+    private let refreshMatcher = DisplayRefreshMatcher()
     /// Debug logs on: the latency probe (Cmd+Shift+L) is available.
     private let debugTools: Bool
 
@@ -95,6 +97,8 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
             let visible = targetScreen.visibleFrame
             window.setFrameOrigin(NSPoint(x: visible.midX - frame.width / 2, y: visible.midY - frame.height / 2))
         }
+        // Before the window and fullscreen appear: a mode switch can blank the display briefly.
+        refreshMatcher.match(window.screen ?? targetScreen)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         installEventMonitor()
@@ -248,6 +252,11 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) { showCursor() }
 
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard hasShown, !closingProgrammatically, let screen = window.screen else { return }
+        refreshMatcher.match(screen)
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard closingProgrammatically else {
             // Closing by the red button: let the coordinator stop the session, which then closes us.
@@ -257,5 +266,8 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
         return true
     }
 
-    func windowWillClose(_ notification: Notification) { teardownInput() }
+    func windowWillClose(_ notification: Notification) {
+        teardownInput()
+        refreshMatcher.restore()
+    }
 }

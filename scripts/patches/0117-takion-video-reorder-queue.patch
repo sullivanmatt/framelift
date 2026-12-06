@@ -1,0 +1,28 @@
+Framelift 0117: hold a whole keyframe in the video reorder queue.
+
+The video reorder queue had 64 entries. While it waits for a packet missing near its head, every
+later packet queues behind the gap. A 1080p keyframe is hundreds of packets arriving in a burst, so
+the queue filled during the wait and chiaki_reorder_queue_push evicted packets that had already
+arrived (takion_av_drop frees them). One lost packet could then cost the whole keyframe instead of
+only the gap that FEC or the console's recovery repairs.
+
+1024 entries hold a keyframe. Delivery latency is unchanged: a gap is still skipped after
+TAKION_AV_REORDER_TIMEOUT_US (16 ms, also enforced by the takion thread's receive timeout), or at once
+when FEC covers it (0112). The queue costs 16 KB instead of 1 KB.
+License: AGPL-3.0-only (LicenseRef-AGPL-3.0-only-OpenSSL, like the file it changes).
+
+diff --git a/lib/src/takion.c b/lib/src/takion.c
+--- a/lib/src/takion.c
++++ b/lib/src/takion.c
+@@ -43,7 +43,10 @@
+ #define TAKION_INBOUND_STREAMS 0x64
+ 
+ #define TAKION_REORDER_QUEUE_SIZE_EXP 4 // => 16 entries
+-#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 6 // => 64 entries
++// Framelift 0117: room for a whole keyframe. A 1080p keyframe is hundreds of packets, so with 64
++// entries a packet missing near the head filled the queue during the wait, and later packets
++// that had arrived were evicted. The head wait below still bounds how long a gap holds delivery.
++#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 10 // => 1024 entries
+ #define TAKION_AV_REORDER_TIMEOUT_US 16000 // ~1 frame at 60fps
+ 
+ #define TAKION_POSTPONE_PACKETS_SIZE 32
